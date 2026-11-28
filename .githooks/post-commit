@@ -1,0 +1,9 @@
+#!/bin/sh
+# Refresh the local code graph after a successful commit.
+if [ -x .venv/Scripts/python.exe ]; then
+  .venv/Scripts/python.exe -m graphify update .
+elif [ -x .venv/bin/python ]; then
+  .venv/bin/python -m graphify update .
+else
+  echo 'Graphify environment missing; see docs/AI-FOUNDATION-REPORT.md.' >&2
+fi

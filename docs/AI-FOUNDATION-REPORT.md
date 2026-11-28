@@ -1,0 +1,13 @@
+# AI foundation report
+
+Scope: new Next.js scaffold and project-local workflow, reviewed against `package.json`, `src/app` and the user request. The initial commit was created automatically by create-next-app while setup was running.
+
+Required records: [delivery list](agents/document-delivery.md), [manifest](agents/foundation.json), [skills checklist](agents/skills-checklist.md), root guide and bridge, product, context, design, security, architecture and testing. The product, visual direction and security contact remain owner decisions. No persistence or custom API exists in the starter.
+
+Five standard skill packages were copied from the captured local Foundation bundle. Their recursive file inventories and fingerprints match; the checklist records the results. Fresh-session host discovery and invocation have not been observed. The Impeccable engine is not installed. A fresh independent agent review was not performed; local semantic review and host discovery remain outstanding.
+
+Graphify 0.9.122 is installed in `.venv` and generated a local code graph in `graphify-out`. Git's local `core.hooksPath` points to `.githooks`; its `post-commit` runs the project's Python Graphify update. Git hook execution was tested explicitly via `git hook run post-commit`, not by making a new commit. The graph contains code extraction only and is ignored by Git. To restore after cloning, run `python -m venv .venv`, `.venv/Scripts/python -m pip install -r requirements-graphify.txt`, and `git config --local core.hooksPath .githooks`. To disable, run `git config --local --unset core.hooksPath`. Documentation changes require a semantic graph update separately.
+
+Project pstack preferences are in `.agents/pstack-models.md`. The available Codex model identifiers and efforts were checked against this session. Upstream pstack reads the global settings path rather than this project-local path, so automatic application of this file has not been verified; the guide asks agents to read it. Role assignments are a draft matching the requested models, not confirmed via the upstream setup skill's role confirmation.
+
+Representative route: owner requested a scaffold → `PRODUCT.md` records that scope → `src/app/page.tsx` is the starter route → `npm run build` verified its static production build; lint checks source. No product-specific acceptance exists yet. Security review scope is the generated starter, installed dependencies, and local hook; no custom input, identity or persistence flow exists. The hook runs local code on commit and does not transmit data by design; third-party packages were not independently audited.
