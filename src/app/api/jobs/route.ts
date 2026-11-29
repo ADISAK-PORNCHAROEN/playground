@@ -1,0 +1,83 @@
+import { createHash, randomUUID } from "node:crypto";
+import { apiFailure, jobs, newAttemptId, ownerId, publicWork, sameOrigin } from "@/server/work-api";
+import type { ObjectKey, WorkId } from "@/server/jobs/domain";
+import type { UploadStage } from "@/server/jobs/repository-types";
+import { createMinioStore } from "@/server/storage/minio";
+
+const maxRequestBytes = 26 * 1024 * 1024;
+
+async function boundedForm(request: Request): Promise<FormData> {
+  if (!request.body) throw new Error("Missing request body");
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxRequestBytes) {
+        await reader.cancel();
+        throw new RangeError("Request is too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = Buffer.concat(chunks);
+  return new Request(request.url, { method: "POST", headers: { "content-type": request.headers.get("content-type") ?? "" }, body: bytes }).formData();
+}
+
+export async function GET(request: Request) {
+  try {
+    const owner = await ownerId();
+    const service = new URL(request.url).searchParams.get("service");
+    if (service !== "ocr" && service !== "stt") return Response.json({ error: "Invalid service." }, { status: 400 });
+    const works = await jobs.listOwnedWorks({ ownerId: owner, service });
+    return Response.json({ items: works.map(publicWork) }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return apiFailure(error);
+  }
+}
+
+export async function POST(request: Request) {
+  if (!sameOrigin(request)) return Response.json({ error: "Cross-origin requests are not allowed." }, { status: 403 });
+  let stage: UploadStage | undefined;
+  try {
+    const owner = await ownerId();
+    let form: FormData;
+    try { form = await boundedForm(request); }
+    catch (error) { return Response.json({ error: error instanceof RangeError ? "Request is too large." : "Invalid upload." }, { status: error instanceof RangeError ? 413 : 400 }); }
+    const service = form.get("service");
+    const file = form.get("file");
+    if ((service !== "ocr" && service !== "stt") || !(file instanceof File) || file.size === 0) return Response.json({ error: "Choose a valid file and service." }, { status: 400 });
+    const maximum = (service === "ocr" ? 20 : 25) * 1024 * 1024;
+    if (file.size > maximum) return Response.json({ error: "File is too large." }, { status: 413 });
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let contentType = file.type || "application/octet-stream";
+    if (service === "ocr") {
+      const isPdf = Buffer.from(bytes.subarray(0, 5)).toString("ascii") === "%PDF-";
+      const isPng = Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      if (!(isPdf || isPng || isJpeg)) return Response.json({ error: "OCR supports PDF, PNG, or JPEG files." }, { status: 400 });
+      contentType = isPdf ? "application/pdf" : isPng ? "image/png" : "image/jpeg";
+    } else if (!/\.(wav|mp3|m4a|mp4|mpeg|mpga|webm|ogg|flac)$/i.test(file.name)) {
+      return Response.json({ error: "Choose a supported audio file." }, { status: 400 });
+    }
+    const workId = randomUUID() as WorkId;
+    const key = `works/${workId}/original` as ObjectKey;
+    const displayName = file.name.replace(/[\\/\u0000-\u001f\u007f]/g, "_").trim().slice(0, 200) || "upload";
+    stage = await jobs.beginUpload({ workId, ownerId: owner, service, displayName, originalObjectKey: key, sourceSha256: createHash("sha256").update(bytes).digest("hex"), sourceSize: file.size, contentType });
+    const store = createMinioStore();
+    if (!await jobs.publishOriginalObject(stage, () => store.put(key, bytes, contentType, { signal: AbortSignal.timeout(60000) }))) throw new Error("Upload lease expired");
+    if (!await jobs.completeUpload(stage, newAttemptId())) throw new Error("Upload lease expired");
+    stage = undefined;
+    const work = await jobs.getOwnedWork({ workId, ownerId: owner });
+    if (!work) throw new Error("Work unavailable after upload");
+    return Response.json({ work: publicWork(work) }, { status: 202, headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    if (stage) await jobs.abandonUpload(stage).catch(() => undefined);
+    return apiFailure(error);
+  }
+}

@@ -1,3 +1,13 @@
 # Testing
 
-Run `npm run lint` for static checks and `npm run build` for a production build. No automated application test suite is configured. For behavioral changes select appropriate tests using `.agents/skills/test-engineering/SKILL.md`; verify the actual user journey when relevant.
+Run `npm run lint` and `npm run build` for the baseline checks. Run `npm run test:unit` for the available Node tests and `npm run test:e2e` for browser checks. Browser smoke checks alone do not verify the external services or durable job recovery.
+
+Storage integration tests require local MinIO credentials and explicitly setting `TEST_MINIO_ALLOW_CREATE=1`; they create a randomly named test bucket and remove only that bucket and its test objects. Keycloak integration tests use `node tests/support/run-auth-e2e.mjs`, which creates and removes a randomly named test realm. Add `--jobs` to test the authenticated job API, `--worker --secure` for the live OCR browser/worker journey including owner access, `--stt --secure` for live turbo transcription and authenticated cleanup, or `--chat --secure` for live chat context. Use `--chat-mock --secure` for deterministic chat persistence and failure handling. These options create isolated schemas and buckets. A mock result is not evidence that the live provider passed. Credentials belong in `.env.local`, never in test output or committed files.
+
+The application shares one PostgreSQL database between separately owned schemas. Tests may use a dedicated test database or a uniquely named `playground_e2e_` schema in the configured database; they must not modify or clean up the application's schemas or user data. `TEST_DATABASE_URL` can point at a dedicated test database; when blank, tests use `DATABASE_URL` and isolate themselves in a random schema.
+
+To run the repository integration test, set `TEST_DATABASE_ALLOW_SCHEMA_CREATE=1` for that command. The fixture creates a random `playground_e2e_` schema, applies the job migration there, and removes only that schema. If `TEST_DATABASE_URL` omits credentials, the fixture uses those from `DATABASE_URL`.
+
+Set `TEST_OCR_ALLOW_LIVE=1` to run the live OCR integration check with the generated sample image. The check deletes the job it created. Live STT tests require the deployed STT service to expose authenticated job deletion and its `STT_DELETE_TOKEN` to match the service configuration; the E2E cleanup reads only upstream job IDs from its generated test schema and removes only those IDs before dropping the schema and bucket.
+
+Record the tested revision, commands, results, skipped checks and remaining limitations. A successful build does not establish that the browser journeys, service failures or restart recovery work.

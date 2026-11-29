@@ -1,0 +1,9 @@
+ts	phase	decision	why	evidence	result
+2026-11-29T04:40:54.855374+00:00	frame	Work on open issues in dependency order	The app is a local demo and authentication gates private data	docs/ARCHITECTURE.md; GitHub issues #1-#10	in progress
+2026-11-29T04:40:54.861210+00:00	throughput	Separate auth, worker and UI files among three workers	Avoid concurrent edits to the same files	src/server/auth; src/server/jobs; src/app/workbench	in progress
+2026-11-29T04:40:54.862083+00:00	storage	Use S3-compatible MinIO client with separate test bucket	Verify real storage without touching user files	tests/storage/minio.integration.test.ts	passed; fixture removed
+2026-11-29	test-isolation	Use a random test schema in the user-specified database	The user confirmed one database with separate schemas; avoid touching application data	CREATE and DROP only a randomly named playground_e2e_ schema	passed; fixture removed
+2026-11-29	auth	Use a dedicated temporary realm for browser authentication checks	Avoid modifying existing accounts while testing the actual provider	tests/support/run-auth-e2e.cjs	first run failed; temporary realm removed
+2026-11-29	auth	Use one hostname for Keycloak browser flow	Host-only CSRF cookies cannot cross between localhost and 127.0.0.1	tests/support/run-auth-e2e.mjs	passed in isolated realm; fixture removed
+2026-11-29	ocr	Exercise OCR against a synthetic image	Confirm real upstream contract without user files	tests/jobs/ocr-live.integration.test.ts	passed; upstream test job removed
+2026-11-29	safety	Do not automatically retry unknown submissions	An upstream job may already exist and duplicate work	src/server/jobs/repository.ts	implementation in progress

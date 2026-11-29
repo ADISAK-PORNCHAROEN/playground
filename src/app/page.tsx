@@ -1,69 +1,22 @@
-import Image from "next/image";
+import Link from "next/link";
+
+const tools = [
+  { id: "chat", number: "01", title: "Chat", description: "Ask questions and explore ideas with an AI assistant.", formats: "TEXT · DOCUMENTS", icon: "chat" },
+  { id: "ocr", number: "02", title: "Document OCR", description: "Extract readable text from images and PDF files.", formats: "PDF · JPG · PNG", icon: "document" },
+  { id: "stt", number: "03", title: "Speech to text", description: "Turn your audio recordings into text in a few steps.", formats: "AUDIO · TURBO", icon: "audio" },
+];
+
+function ToolIcon({ name }: { name: string }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{name === "chat" ? <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5 8 8 0 0 1-3.3-.7L5 19.5l1.2-3.6A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 11.5h.01M12.5 11.5h.01M16 11.5h.01" strokeWidth="2.5"/></> : name === "document" ? <><path d="M6 3.5h8l4 4V20H6z"/><path d="M14 3.5V8h4M9 12h6M9 15.5h6"/></> : <><path d="M12 3v18M8 7v10M4 10v4M16 7v10M20 10v4"/></>}</svg>;
+}
 
 export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
-  );
+  return <main className="landing">
+    <nav className="top"><Link className="brand" href="/" aria-label="AI Playground home"><span className="brand-mark" aria-hidden="true"><span/><span/><span/><span/></span><span>playground<span className="brand-period">.</span></span></Link><div className="nav-right"><a className="nav-link" href="#tools">Explore tools</a><Link className="nav-button" href="/workbench">Open workspace <span aria-hidden="true">↗</span></Link></div></nav>
+    <section className="hero"><div className="hero-copy"><div className="hero-tag"><span/> A PERSONAL AI WORKSPACE</div><h1>One place for<br/><em>better thinking.</em></h1><p className="intro">Bring your questions, documents, and audio together. Three thoughtful tools to help you get from input to insight.</p><div className="hero-actions"><Link className="primary" href="/workbench">Explore the workspace <span aria-hidden="true">↗</span></Link><a className="secondary" href="#tools">Meet the tools <span aria-hidden="true">↓</span></a></div><p className="hint"><span className="hint-dot"/> A personal project · Private workspace</p></div>
+      <div className="hero-visual" aria-label="Illustration of the three playground tools"><div className="visual-top"><span>THE PLAYGROUND</span><span>THREE TOOLS / ONE SPACE</span></div><div className="visual-content"><div className="visual-window"><div className="window-top"><span className="window-dots"><i/><i/><i/></span><span>WORKSPACE PREVIEW</span><span>✳</span></div><div className="window-body"><div className="window-title">What are we<br/><em>working on?</em></div><p>Pick a tool and start exploring.</p><div className="preview-rows">{tools.map(tool => <div className="preview-row" key={tool.id}><span className={`preview-icon ${tool.id}`}><ToolIcon name={tool.icon}/></span><span><b>{tool.title}</b><small>{tool.formats}</small></span><span className="row-arrow">↗</span></div>)}</div></div></div><div className="visual-caption">A LITTLE MORE CLARITY,<br/>ONE STEP AT A TIME.</div></div><div className="visual-bottom"><span>MADE FOR EXPLORING</span><span>✳</span></div></div>
+    </section>
+    <section className="services" id="tools"><div className="section-heading"><div><span className="section-label">THE TOOLKIT</span><h2>A little help goes a long way.</h2></div><p>Choose what you’re working with.<br/>Each tool has its own space.</p></div><div className="service-list">{tools.map(tool => <Link className="service-row" href={`/workbench#${tool.id}`} key={tool.id}><div className={`service-icon ${tool.id}`}><ToolIcon name={tool.icon}/></div><div className="service-title"><span>{tool.formats}</span><h3>{tool.title}</h3></div><p>{tool.description}</p><span className="service-arrow" aria-hidden="true">↗</span></Link>)}</div></section>
+    <section className="closing"><div><span className="section-label">READY WHEN YOU ARE</span><h2>Start with something.</h2><p>A question, a document, or a recording — take it from there.</p></div><Link className="primary" href="/workbench">Open workspace <span aria-hidden="true">↗</span></Link></section><footer><span>© AI PLAYGROUND</span><span>A PERSONAL PROJECT, MADE TO EXPLORE.</span></footer>
+  </main>;
 }

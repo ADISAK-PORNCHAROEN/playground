@@ -1,0 +1,76 @@
+import { expect, test } from "@playwright/test";
+import { Pool } from "pg";
+
+test.use({ httpCredentials: undefined, trace: "off", screenshot: "off", video: "off" });
+test.setTimeout(300_000);
+
+test("STT finishes in the worker, reopens its transcript and deletes the synthetic job", async ({ page }) => {
+  test.skip(!process.env.TEST_OWNER_USERNAME || !process.env.TEST_OWNER_PASSWORD || !process.env.E2E_JOB_SCHEMA || !process.env.STT_DELETE_TOKEN, "isolated STT worker fixtures and upstream cleanup token required");
+  if (process.env.AUTH_ENFORCE_OWNER === "true") {
+    await page.goto("/workbench");
+    await expect(page).toHaveURL(/\/api\/auth\/signin/);
+    expect((await page.request.get("/api/jobs?service=stt")).status()).toBe(401);
+  }
+  await page.goto("/api/auth/signin");
+  await page.getByRole("button", { name: /keycloak/i }).click();
+  await page.locator("#username").fill(process.env.TEST_OWNER_USERNAME ?? "");
+  await page.locator("#password").fill(process.env.TEST_OWNER_PASSWORD ?? "");
+  await page.locator("#kc-login").click();
+  await page.waitForURL("http://localhost:3199/**");
+  await page.goto("/workbench");
+  await page.getByRole("button", { name: "Speech to text" }).click();
+  await page.locator("#file").setInputFiles("tests/fixtures/stt-sample.wav");
+  const accepted = page.waitForResponse((response) => response.url().endsWith("/api/jobs") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Transcribe audio" }).click();
+  const created = await accepted;
+  expect(created.status()).toBe(202);
+  const id: string = (await created.json()).work.id;
+  await page.getByRole("button", { name: "AI Chat" }).click();
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/jobs/${id}`);
+    return response.status() === 200 ? (await response.json()).work.status : "unavailable";
+  }, { timeout: 240_000, intervals: [1000, 3000] }).toBe("completed");
+  const detail = await page.request.get(`/api/jobs/${id}`);
+  const data = await detail.json();
+  expect(data.work.result).toBeTruthy();
+  expect(typeof data.work.result.segments).toBe("object");
+  expect(Array.isArray(data.work.result.segments)).toBe(true);
+  const transcript = data.work.result.segments.map((segment: { text?: unknown }) => typeof segment.text === "string" ? segment.text : "").join(" ").trim();
+  expect(transcript.length).toBeGreaterThan(0);
+
+  await page.reload();
+  await page.getByRole("button", { name: "Speech to text" }).click();
+  await page.getByRole("button", { name: /stt-sample\.wav/i }).click();
+  await expect(page.getByText(transcript, { exact: false })).toBeVisible();
+  expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
+  const schema = process.env.E2E_JOB_SCHEMA ?? "";
+  if (!/^playground_e2e_[a-f0-9]{16}$/.test(schema)) throw new Error("Isolated STT schema is missing");
+  const pool = new Pool({ connectionString: process.env.E2E_ISOLATED_DATABASE_URL, connectionTimeoutMillis: 5000 });
+  try {
+    await expect.poll(async () => {
+      const { rows } = await pool.query(
+        `SELECT status, storage_cleanup_status, upstream_cleanup_status FROM "${schema}".works WHERE id = $1`,
+        [id],
+      );
+      const row = rows[0];
+      return row && {
+        status: row.status,
+        storage: row.storage_cleanup_status,
+        upstream: row.upstream_cleanup_status,
+      };
+    }, { timeout: 60_000, intervals: [500, 1000] }).toEqual({
+      status: "deleted",
+      storage: "confirmed",
+      upstream: "confirmed",
+    });
+  } finally {
+    await pool.end();
+  }
+
+  if (process.env.AUTH_ENFORCE_OWNER === "true") {
+    await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL("http://localhost:3199/");
+    expect((await page.request.get("/api/jobs?service=stt")).status()).toBe(401);
+  }
+});
