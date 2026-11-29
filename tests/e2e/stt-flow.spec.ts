@@ -42,6 +42,17 @@ test("STT finishes in the worker, reopens its transcript and deletes the synthet
   await page.getByRole("button", { name: "Speech to text" }).click();
   await page.getByRole("button", { name: /stt-sample\.wav/i }).click();
   await expect(page.getByText(transcript, { exact: false })).toBeVisible();
+  const reviewResponse = await page.request.get(`/api/jobs/${id}/transcript`);
+  expect(reviewResponse.status()).toBe(200);
+  const review = await reviewResponse.json();
+  expect(review.segments.length).toBeGreaterThan(0);
+  expect((await page.request.get(`/api/jobs/${id}/audio`)).status()).toBe(200);
+  const changed = review.texts.map((text: string, index: number) => index === 0 ? `${text} corrected` : text);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: changed } })).status()).toBe(200);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: review.texts } })).status()).toBe(409);
+  const reopened = await (await page.request.get(`/api/jobs/${id}/transcript`)).json();
+  expect(reopened.texts).toEqual(changed);
+  expect(reopened.segments).toEqual(review.segments);
   expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
   const schema = process.env.E2E_JOB_SCHEMA ?? "";
   if (!/^playground_e2e_[a-f0-9]{16}$/.test(schema)) throw new Error("Isolated STT schema is missing");
@@ -74,3 +85,4 @@ test("STT finishes in the worker, reopens its transcript and deletes the synthet
     expect((await page.request.get("/api/jobs?service=stt")).status()).toBe(401);
   }
 });
+

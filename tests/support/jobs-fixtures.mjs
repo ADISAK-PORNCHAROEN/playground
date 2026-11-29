@@ -76,6 +76,8 @@ export async function createJobsFixtures() {
       const sql = await readFile(file, "utf8");
       await pool.query(sql.replaceAll("app.", `"${schema}".`));
     }
+    const sttMigration = await readFile("migrations/0300_stt_edits.sql", "utf8");
+    await pool.query(sttMigration.replaceAll("app.", `"${schema}".`));
     const chatMigration = await readFile("migrations/0200_chat_conversations.sql", "utf8");
     await pool.query(chatMigration.replace("CREATE SCHEMA IF NOT EXISTS chat;", "").replaceAll("chat.", `"${schema}".`));
     await client.send(new CreateBucketCommand({ Bucket: bucket })); bucketCreated = true;
@@ -85,3 +87,4 @@ export async function createJobsFixtures() {
     throw new Error("Could not prepare isolated job test fixtures");
   }
 }
+

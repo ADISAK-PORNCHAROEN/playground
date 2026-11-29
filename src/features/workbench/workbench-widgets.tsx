@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SttReview } from "./stt-review";
 import type { FormEventHandler } from "react";
 import { UiIcon } from "@/components/ui/icon";
 import { signOutFromWorkbench } from "./sign-out-action";
@@ -405,6 +406,7 @@ export function TaskPanel({
           )}
         </section>
         <section className="result-pane">
+          {service === "stt" && taskBackend === "jobs" && currentTask?.status === "completed" && <SttReview key={currentTask.id} id={currentTask.id} thai={messages.navigation.language === "ภาษา"} />}
           <div className="result-pane-header">
             <div>
               <h2>{messages.task.result}</h2>
@@ -440,3 +442,4 @@ export function TaskPanel({
     </>
   );
 }
+
