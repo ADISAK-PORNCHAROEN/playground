@@ -3,6 +3,7 @@ import {
   requireOwnerWhenEnforced,
 } from "@/server/auth";
 import { validateChatUpload } from "@/server/chat-upload-policy";
+import { sameOrigin } from "@/server/origin";
 
 const services = {
   ocr: process.env.OCR_API_URL ?? "http://192.168.1.112:8001",
@@ -20,8 +21,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const origin = request.headers.get("origin");
-    if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "Cross-origin requests are not allowed." }, { status: 403 });
+    if (!sameOrigin(request)) return Response.json({ error: "Cross-origin requests are not allowed." }, { status: 403 });
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > 26 * 1024 * 1024) return Response.json({ error: "Request is too large." }, { status: 413 });
     const data = await request.formData();

@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { sameOrigin } from "@/server/origin";
 import {
   authenticationFailureResponse,
   requireOwnerWhenEnforced,
@@ -9,10 +10,6 @@ const testSchema = process.env.NODE_ENV !== "production" ? process.env.E2E_JOB_S
 if (testSchema && !/^playground_e2e_[a-f0-9]{16}$/.test(testSchema)) throw new Error("Invalid isolated test schema");
 const table = `"${testSchema ?? "app"}".demo_history`;
 const services = ["chat", "ocr", "stt"];
-function allowedOrigin(request: Request) {
-  const origin = request.headers.get("origin");
-  return !origin || origin === new URL(request.url).origin;
-}
 export async function GET() {
   try {
     await requireOwnerWhenEnforced();
@@ -38,7 +35,7 @@ export async function POST(request: Request) {
     throw error;
   }
 
-  if (!allowedOrigin(request)) return Response.json({ error: "Cross-origin requests are not allowed." }, { status: 403 });
+  if (!sameOrigin(request)) return Response.json({ error: "Cross-origin requests are not allowed." }, { status: 403 });
   const size = Number(request.headers.get("content-length") ?? 0);
   if (size > 1024 * 1024) return Response.json({ error: "History entry is too large." }, { status: 413 });
   try {

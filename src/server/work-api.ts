@@ -4,6 +4,7 @@ import { AuthenticationRequiredError, requireOwner } from "./auth";
 import type { AttemptId, OwnerId, WorkId } from "./jobs/domain";
 import { createPostgresJobRepository } from "./jobs/repository";
 import type { OwnedWork } from "./jobs/repository-types";
+export { sameOrigin } from "./origin";
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 5000 });
 export const jobs = createPostgresJobRepository(pool, {
@@ -39,11 +40,6 @@ export function publicWork(work: OwnedWork) {
 
 export function validWorkId(value: string): value is WorkId {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
-}
-
-export function sameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  return !origin || origin === new URL(request.url).origin;
 }
 
 export function apiFailure(error: unknown): Response {

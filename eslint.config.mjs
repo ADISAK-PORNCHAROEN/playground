@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     ".next-verify/**",
     ".next-verify-final/**",
     ".next-verify-preview/**",
+    ".next-verify-current/**",
     "test-results/**",
     "playwright-report/**",
     "out/**",
