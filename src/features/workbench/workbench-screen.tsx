@@ -125,6 +125,7 @@ export function WorkbenchScreen({
             />
           ) : (
             <TaskPanel
+              locale={locale}
               service={state.service}
               taskBackend={taskBackend}
               activeItem={state.activeItem}

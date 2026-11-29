@@ -42,6 +42,37 @@ test("STT finishes in the worker, reopens its transcript and deletes the synthet
   await page.getByRole("button", { name: "Speech to text" }).click();
   await page.getByRole("button", { name: /stt-sample\.wav/i }).click();
   await expect(page.getByText(transcript, { exact: false })).toBeVisible();
+  const reviewResponse = await page.request.get(`/api/jobs/${id}/transcript`);
+  expect(reviewResponse.status()).toBe(200);
+  const review = await reviewResponse.json();
+  expect(review.segments.length).toBeGreaterThan(0);
+  expect((await page.request.get(`/api/jobs/${id}/audio`)).status()).toBe(200);
+  const changed = review.texts.map((text: string, index: number) => index === 0 ? `${text} corrected` : text);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: changed } })).status()).toBe(200);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: review.texts } })).status()).toBe(409);
+  const reopened = await (await page.request.get(`/api/jobs/${id}/transcript`)).json();
+  expect(reopened.texts).toEqual(changed);
+  expect(reopened.segments).toEqual(review.segments);
+  await expect.poll(() => page.locator("audio").evaluate((audio: HTMLAudioElement) => audio.readyState >= 1)).toBeTruthy();
+  for (const name of ["Original TXT", "Edited TXT"]) {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name }).click();
+    expect((await download).suggestedFilename()).toBe(name.startsWith("Original") ? "original.txt" : "edited.txt");
+  }
+  const hasTimestamps = review.segments.every((segment: { start?: unknown; end?: unknown }) => typeof segment.start === "number" && typeof segment.end === "number");
+  if (hasTimestamps) {
+    const firstTimed = review.segments[0] as { start: number; end: number };
+    await page.getByRole("button", { name: `${firstTimed.start.toFixed(2)}s` }).click();
+    const seekPosition = await page.locator("audio").evaluate((audio: HTMLAudioElement) => { audio.pause(); return audio.currentTime; });
+    expect(Math.abs(seekPosition - firstTimed.start)).toBeLessThan(0.5);
+    for (const name of ["Original SRT", "Edited SRT"]) {
+      const download = page.waitForEvent("download");
+      await page.getByRole("button", { name }).click();
+      expect((await download).suggestedFilename()).toBe(name.startsWith("Original") ? "original.srt" : "edited.srt");
+    }
+  } else {
+    await expect(page.getByText(/Timestamps are unavailable/i)).toBeVisible();
+  }
   expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
   const schema = process.env.E2E_JOB_SCHEMA ?? "";
   if (!/^playground_e2e_[a-f0-9]{16}$/.test(schema)) throw new Error("Isolated STT schema is missing");

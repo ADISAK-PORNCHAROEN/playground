@@ -37,6 +37,27 @@ test("OCR finishes after leaving its page and reopens from history", async ({ pa
   const detail = await page.request.get(`/api/jobs/${id}`);
   const data = await detail.json();
   expect(data.work.result.pages.length).toBeGreaterThan(0);
+  const review = page.getByRole("region", { name: "Review OCR results" });
+  await expect(review.getByRole("img").first()).toBeVisible();
+  const original = await (await page.request.get(`/api/jobs/${id}/ocr`)).json();
+  const first = original.pages.find((item: { status: string }) => item.status === "completed");
+  expect(first).toBeTruthy();
+  const textarea = review.getByRole("textbox").first();
+  await textarea.fill("Synthetic corrected OCR text");
+  await review.getByRole("button", { name: "Save page" }).first().click();
+  await expect(review.getByText("Saved.")).toBeVisible();
+  const stale = await page.request.put(`/api/jobs/${id}/ocr`, { data: { attemptId: original.attemptId, pageNumber: first.pageNumber, revision: 0, text: "stale edit" } });
+  expect(stale.status()).toBe(409);
+  const updated = await (await page.request.get(`/api/jobs/${id}/ocr`)).json();
+  expect(updated.pages[0].edit.text).toBe("Synthetic corrected OCR text");
+  expect(updated.pages[0].originalText).toBe(first.originalText);
+  await page.reload();
+  await page.getByRole("button", { name: "Document OCR" }).click();
+  await page.getByRole("button", { name: /ocr-sample\.png/i }).click();
+  await expect(page.getByRole("textbox", { name: "Edited text" }).first()).toHaveValue("Synthetic corrected OCR text");
+  const ocrDownload = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download TXT" }).click();
+  expect((await ocrDownload).suggestedFilename()).toBe("ocr-result.txt");
   expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
     await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });

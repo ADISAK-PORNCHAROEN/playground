@@ -10,4 +10,6 @@ To run the repository integration test, set `TEST_DATABASE_ALLOW_SCHEMA_CREATE=1
 
 Set `TEST_OCR_ALLOW_LIVE=1` to run the live OCR integration check with the generated sample image. The check deletes the job it created. Live STT tests require the deployed STT service to expose authenticated job deletion and its `STT_DELETE_TOKEN` to match the service configuration; the E2E cleanup reads only upstream job IDs from its generated test schema and removes only those IDs before dropping the schema and bucket.
 
+The OCR review E2E verifies page image access, edit persistence, stale revision rejection, TXT download and cleanup. The STT review E2E verifies authenticated audio access, transcript edit persistence, conflict rejection, TXT export and SRT export when timestamps are available. Apply `migrations/0300_stt_edits.sql` to the application `app` schema before using persistent STT transcript edits; the test fixture applies the migration only inside its isolated schema.
+
 Record the tested revision, commands, results, skipped checks and remaining limitations. A successful build does not establish that the browser journeys, service failures or restart recovery work.
