@@ -7,6 +7,7 @@ loadEnvConfig(process.cwd());
 
 async function main() {
   const root = "http://192.168.1.112:8081";
+  const issuerRoot = "https://keycloak.archonnode.com";
   const body = new URLSearchParams({ grant_type: "password", client_id: "admin-cli", username: process.env.SETUP_KEYCLOAK_ADMIN_USERNAME || "", password: process.env.SETUP_KEYCLOAK_ADMIN_PASSWORD || "" });
   const login = await fetch(`${root}/realms/master/protocol/openid-connect/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
   if (!login.ok) throw new Error(`Test realm admin authentication failed (${login.status})`);
@@ -56,7 +57,7 @@ async function main() {
       worker = spawn(process.execPath, ["--import", "tsx", "src/worker/main.ts"], { stdio: "inherit", env: { ...process.env, ...jobsFixtures.env, DATABASE_URL: jobsFixtures.env.E2E_ISOLATED_DATABASE_URL, JOB_DB_SCHEMA: jobsFixtures.env.E2E_JOB_SCHEMA, WORKER_POLL_INTERVAL_MS: "1000", WORKER_IDLE_INTERVAL_MS: "200" } });
     }
     const testFiles = withStt ? ["tests/e2e/stt-flow.spec.ts"] : withWorker ? ["tests/e2e/worker-flow.spec.ts"] : withChat ? ["tests/e2e/chat-flow.spec.ts"] : withJobs ? ["tests/e2e/keycloak.spec.ts", "tests/e2e/jobs-flow.spec.ts"] : ["tests/e2e/keycloak.spec.ts"];
-    const child = spawn(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...testFiles, `--project=${project}`], { stdio: "inherit", env: { ...process.env, ...jobsFixtures?.env, ...(withChatStub ? { CHAT_API_URL: `http://127.0.0.1:${chatStubPort}`, TEST_CHAT_MOCK: "1" } : {}), AUTH_ENFORCE_OWNER: withSecure ? "true" : "false", NEXT_PUBLIC_WORKBENCH_DURABLE: withWorker || withChat || withStt || withSecure ? "1" : "0", AUTH_KEYCLOAK_ISSUER: `${root}/realms/${realm}`, AUTH_KEYCLOAK_ID: "e2e-web", AUTH_KEYCLOAK_SECRET: secret.value, AUTH_KEYCLOAK_OWNER_SUBJECT: users[0].id, TEST_OWNER_USERNAME: "test-owner", TEST_OWNER_PASSWORD: password, TEST_INTRUDER_USERNAME: "test-intruder" } });
+    const child = spawn(process.execPath, ["node_modules/@playwright/test/cli.js", "test", ...testFiles, `--project=${project}`], { stdio: "inherit", env: { ...process.env, ...jobsFixtures?.env, ...(withChatStub ? { CHAT_API_URL: `http://127.0.0.1:${chatStubPort}`, TEST_CHAT_MOCK: "1" } : {}), AUTH_ENFORCE_OWNER: withSecure ? "true" : "false", NEXT_PUBLIC_WORKBENCH_DURABLE: withWorker || withChat || withStt || withSecure ? "1" : "0", AUTH_KEYCLOAK_ISSUER: `${issuerRoot}/realms/${realm}`, AUTH_KEYCLOAK_ID: "e2e-web", AUTH_KEYCLOAK_SECRET: secret.value, AUTH_KEYCLOAK_OWNER_SUBJECT: users[0].id, TEST_OWNER_USERNAME: "test-owner", TEST_OWNER_PASSWORD: password, TEST_INTRUDER_USERNAME: "test-intruder" } });
     const code = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", resolve); });
     if (code !== 0) throw new Error(`Browser test failed (${code})`);
   } finally {

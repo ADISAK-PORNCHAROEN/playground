@@ -70,7 +70,15 @@ test("OCR finishes after leaving its page and reopens from history", async ({ pa
   } else {
     await expect(txtExport).toHaveAttribute("download", "ocr-result.txt");
   }
-  expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
+  await page.getByRole("button", { name: "Delete task" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Delete task" });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("region", { name: "Review OCR results" })).toBeVisible();
+  await page.getByRole("button", { name: "Delete task" }).click();
+  const deleted = page.waitForResponse((response) => response.url().endsWith(`/api/jobs/${id}`) && response.request().method() === "DELETE");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete task" }).click();
+  expect((await deleted).status()).toBe(202);
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
     await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });
     await openWorkbenchSidebar(page);

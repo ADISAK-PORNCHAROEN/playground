@@ -1,73 +1,53 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { UiIcon } from "@/components/ui/icon";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { demoWorkbenchClient, playgroundWorkbenchClient } from "./client";
 import {
-  isWorkbenchLocale,
   workbenchMessageCatalog,
-  type WorkbenchLocale,
   type WorkbenchMessageCatalog,
 } from "./messages";
-import type { WorkbenchClient } from "./model";
+import { isWorkbenchService, type WorkbenchClient, type WorkbenchService } from "./model";
 import { useWorkbench } from "./use-workbench";
-import { ChatPanel, TaskPanel, WorkbenchSidebar } from "./workbench-widgets";
+import { useWorkbenchLocale } from "./use-workbench-locale";
+import { WorkbenchContext, type Confirmation } from "./workbench-context";
+import { WorkbenchSidebar } from "./workbench-sidebar";
 
 type WorkbenchScreenProps = {
   client?: WorkbenchClient;
   messageCatalog?: WorkbenchMessageCatalog;
+  initialService?: WorkbenchService;
+  children: ReactNode;
 };
 
-const localeStorageKey = "playground.locale";
 const configuredWorkbenchClient =
   process.env.NEXT_PUBLIC_WORKBENCH_DURABLE === "1"
     ? playgroundWorkbenchClient
     : demoWorkbenchClient;
 
-function readStoredLocale(): WorkbenchLocale {
-  try {
-    const value = window.localStorage.getItem(localeStorageKey);
-    return isWorkbenchLocale(value) ? value : "en";
-  } catch {
-    return "en";
-  }
-}
-
-function storeLocale(locale: WorkbenchLocale): void {
-  try {
-    window.localStorage.setItem(localeStorageKey, locale);
-  } catch {
-    return;
-  }
-}
-
 export function WorkbenchScreen({
   client = configuredWorkbenchClient,
   messageCatalog = workbenchMessageCatalog,
+  initialService = "chat",
+  children,
 }: WorkbenchScreenProps) {
-  const [locale, setLocale] = useState<WorkbenchLocale>("en");
+  const router = useRouter();
   useEffect(() => {
-    queueMicrotask(() => setLocale(readStoredLocale()));
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.lang = locale;
-    return () => {
-      document.documentElement.lang = "en";
-    };
-  }, [locale]);
+    if (window.location.pathname !== "/workbench") return;
+    const legacyService = window.location.hash.slice(1);
+    if (isWorkbenchService(legacyService)) router.replace(`/workbench/${legacyService}`);
+  }, [router]);
+  const { locale, selectLocale } = useWorkbenchLocale();
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
 
   const messages = messageCatalog[locale];
   const taskBackend = client.taskBackend ?? "demo";
   const persistentChat = client.chatBackend === "conversations";
   const durableMode = taskBackend === "jobs" || persistentChat;
-  const state = useWorkbench(client, messages);
+  const state = useWorkbench(client, messages, initialService);
   const current = messages.tools[state.service];
-
-  function selectLocale(nextLocale: WorkbenchLocale) {
-    setLocale(nextLocale);
-    storeLocale(nextLocale);
-  }
 
   return (
     <main className="app-shell" lang={locale}>
@@ -82,7 +62,9 @@ export function WorkbenchScreen({
         messages={messages}
         onLocaleChange={selectLocale}
         onNew={() => state.reset(state.service)}
-        onSelectService={state.setService}
+        onSelectService={(service) => {
+          router.push(`/workbench/${service}`);
+        }}
         onOpenHistory={state.openHistory}
         onClose={() => state.setSidebarOpen(false)}
       />
@@ -104,54 +86,24 @@ export function WorkbenchScreen({
         </header>
         <div className={`tool-content ${state.service === "chat" ? "chat-content" : "file-content"}`}>
           {state.historyError && <p className="history-alert" role="alert">{state.historyError}</p>}
-          {state.service === "chat" ? (
-            <ChatPanel
-              persistentChat={persistentChat}
-              activeItem={state.activeItem}
-              message={state.message}
-              file={state.file}
-              fileInputKey={state.fileInputKey}
-              busy={state.busy}
-              error={state.error}
-              messages={messages}
-              onSubmit={state.submit}
-              onMessageChange={state.setMessage}
-              onFileChange={state.setFile}
-              onRemoveFile={state.removeFile}
-              onDeleteConversation={() => {
-                if (!window.confirm(messages.chat.deleteConversationConfirm)) return;
-                void state.deleteConversation();
-              }}
-            />
-          ) : (
-            <TaskPanel
-              locale={locale}
-              service={state.service}
-              taskBackend={taskBackend}
-              activeItem={state.activeItem}
-              file={state.file}
-              fileInputKey={state.fileInputKey}
-              busy={state.busy}
-              error={state.error}
-              messages={messages}
-              onSubmit={state.submit}
-              onFileChange={state.setFile}
-              onRunTaskAction={(kind) => {
-                if (
-                  kind === "retry-task" &&
-                  !window.confirm(messages.task.retryConfirm)
-                ) return;
-                if (
-                  kind === "delete-task" &&
-                  !window.confirm(messages.task.deleteConfirm)
-                ) return;
-                void state.runTaskAction(kind);
-              }}
-              onRefreshRecentTasks={state.refreshRecentTasks}
-            />
-          )}
+          <WorkbenchContext.Provider value={{ state, messages, locale, taskBackend, persistentChat, requestConfirmation: setConfirmation }}>
+            {children}
+          </WorkbenchContext.Provider>
         </div>
       </section>
+      {confirmation && <ConfirmDialog
+        title={confirmation === "delete-chat" ? messages.chat.deleteConversation : confirmation === "delete-task" ? messages.task.deleteTask : messages.task.retryTask}
+        description={confirmation === "delete-chat" ? messages.chat.deleteConversationConfirm : confirmation === "delete-task" ? messages.task.deleteConfirm : messages.task.retryConfirm}
+        confirmLabel={confirmation === "delete-chat" ? messages.chat.deleteConversation : confirmation === "delete-task" ? messages.task.deleteTask : messages.task.retryTask}
+        cancelLabel={locale === "th" ? "ยกเลิก" : "Cancel"}
+        onCancel={() => setConfirmation(null)}
+        onConfirm={() => {
+          const action = confirmation;
+          setConfirmation(null);
+          if (action === "delete-chat") void state.deleteConversation();
+          else void state.runTaskAction(action);
+        }}
+      />}
     </main>
   );
 }
