@@ -90,7 +90,15 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
   } else {
     await expect(page.getByText(/Timestamps are unavailable/i)).toBeVisible();
   }
-  expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
+  await page.getByRole("button", { name: "Delete task" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Delete task" });
+  await expect(confirmation).toBeVisible();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Delete task" }).click();
+  const deleted = page.waitForResponse((response) => response.url().endsWith(`/api/jobs/${id}`) && response.request().method() === "DELETE");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete task" }).click();
+  expect((await deleted).status()).toBe(202);
   const schema = process.env.E2E_JOB_SCHEMA ?? "";
   if (!/^playground_e2e_[a-f0-9]{16}$/.test(schema)) throw new Error("Isolated STT schema is missing");
   const pool = new Pool({ connectionString: process.env.E2E_ISOLATED_DATABASE_URL, connectionTimeoutMillis: 5000 });

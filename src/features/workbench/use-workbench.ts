@@ -3,7 +3,6 @@ import { WorkbenchClientError, demoWorkbenchClient } from "./client";
 import { englishWorkbenchMessages, type WorkbenchMessages } from "./messages";
 import {
   historyItemToActive,
-  isWorkbenchService,
   type ActiveWorkbenchItem,
   type WorkbenchChatAttachment,
   type WorkbenchClient,
@@ -46,8 +45,9 @@ function localChatAttachment(file: File): WorkbenchChatAttachment {
 export function useWorkbench(
   client: WorkbenchClient = demoWorkbenchClient,
   messages: WorkbenchMessages = englishWorkbenchMessages,
+  initialService: WorkbenchService = "chat",
 ) {
-  const [service, setService] = useState<WorkbenchService>("chat");
+  const [service, setService] = useState<WorkbenchService>(initialService);
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState("");
   const [activeItem, setActiveItem] = useState<ActiveWorkbenchItem | null>(null);
@@ -84,19 +84,11 @@ export function useWorkbench(
   );
 
   useEffect(() => {
-    function readHash() {
-      const name = window.location.hash.slice(1);
-      if (isWorkbenchService(name)) setService(name);
-    }
-
     const controller = new AbortController();
-    queueMicrotask(readHash);
-    window.addEventListener("hashchange", readHash);
     queueMicrotask(() => void loadHistory(controller.signal));
 
     return () => {
       controller.abort();
-      window.removeEventListener("hashchange", readHash);
     };
   }, [loadHistory]);
 
