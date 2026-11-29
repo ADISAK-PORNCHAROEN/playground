@@ -5,6 +5,7 @@ import { UiIcon } from "@/components/ui/icon";
 import { signOutFromWorkbench } from "./sign-out-action";
 import { englishWorkbenchMessages, type WorkbenchLocale, type WorkbenchMessages } from "./messages";
 import type { ActiveWorkbenchItem, WorkbenchHistoryItem, WorkbenchService } from "./model";
+import { OcrReview } from "./ocr-review";
 
 type SidebarProps = {
   service: WorkbenchService;
@@ -282,6 +283,7 @@ export function ChatPanel({
 }
 
 type TaskPanelProps = {
+  locale: string;
   service: Exclude<WorkbenchService, "chat">;
   taskBackend: "demo" | "jobs";
   activeItem: ActiveWorkbenchItem | null;
@@ -299,6 +301,7 @@ type TaskPanelProps = {
 };
 
 export function TaskPanel({
+  locale,
   service,
   taskBackend,
   activeItem,
@@ -418,7 +421,7 @@ export function TaskPanel({
                     : messages.task.resultPending}
               </p>
             </div>
-            {result && showResultActions && (
+            {result && showResultActions && !(service === "ocr" && taskBackend === "jobs") && (
               <div className="app-actions">
                 <button type="button" onClick={() => void navigator.clipboard.writeText(result)}>{messages.task.copy}</button>
                 <a href={`data:text/plain;charset=utf-8,${encodeURIComponent(result)}`} download={`${service}-result.txt`}>
@@ -427,7 +430,9 @@ export function TaskPanel({
               </div>
             )}
           </div>
-          {result ? (
+          {service === "ocr" && taskBackend === "jobs" && currentTask?.jobId && showResultActions ? (
+            <OcrReview key={currentTask.jobId} id={currentTask.jobId} locale={locale} />
+          ) : result ? (
             <pre>{result}</pre>
           ) : (
             <div className="result-empty">
