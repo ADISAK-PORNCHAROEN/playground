@@ -18,4 +18,3 @@ export function srt(segments: Segment[], texts: string[]): string | null {
   };
   return segments.map((segment, i) => `${i + 1}\n${timestamp(segment.start!)} --> ${timestamp(segment.end!)}\n${texts[i].replace(/\r/g, "")}\n`).join("\n");
 }
-

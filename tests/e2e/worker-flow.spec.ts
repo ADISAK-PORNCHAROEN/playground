@@ -55,6 +55,9 @@ test("OCR finishes after leaving its page and reopens from history", async ({ pa
   await page.getByRole("button", { name: "Document OCR" }).click();
   await page.getByRole("button", { name: /ocr-sample\.png/i }).click();
   await expect(page.getByRole("textbox", { name: "Edited text" }).first()).toHaveValue("Synthetic corrected OCR text");
+  const ocrDownload = page.waitForEvent("download");
+  await page.getByRole("link", { name: "Download TXT" }).click();
+  expect((await ocrDownload).suggestedFilename()).toBe("ocr-result.txt");
   expect((await page.request.delete(`/api/jobs/${id}`)).status()).toBe(202);
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
     await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });

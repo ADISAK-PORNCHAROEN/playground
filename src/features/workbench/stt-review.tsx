@@ -41,5 +41,3 @@ export function SttReview({ id, thai }: { id: string; thai: boolean }) {
     </div>
   </section>;
 }
-
-

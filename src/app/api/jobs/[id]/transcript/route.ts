@@ -41,4 +41,3 @@ export async function PUT(request: Request, context: Context) {
     } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
   } catch (error) { return apiFailure(error); }
 }
-
