@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { Pool } from "pg";
 import { watchSameOriginRequests } from "../support/browser-network";
+import { openWorkbenchSidebar, selectWorkbenchService } from "../support/workbench-ui";
 
 test.use({ httpCredentials: undefined, trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(300_000);
@@ -20,7 +21,7 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
   await page.waitForURL("http://localhost:3199/**");
   await page.goto("/workbench");
   const assertSameOriginRequests = watchSameOriginRequests(page);
-  await page.getByRole("button", { name: "Speech to text" }).click();
+  await selectWorkbenchService(page, "Speech to text");
   const fixturePath = process.env.STT_E2E_FILE || "tests/fixtures/stt-sample.wav";
   const fixtureName = fixturePath.split(/[\\/]/).at(-1) ?? "stt-sample.wav";
   const completionTimeout = fixtureName.toLowerCase().endsWith(".mp4") ? 900_000 : 240_000;
@@ -35,7 +36,7 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
   expect(created.status()).toBe(202);
   const id: string = (await created.json()).work.id;
   await expect(page.getByRole("region", { name: "Processing progress" })).toBeVisible();
-  await page.getByRole("button", { name: "AI Chat" }).click();
+  await selectWorkbenchService(page, "AI Chat");
   await expect.poll(async () => {
     const response = await page.request.get(`/api/jobs/${id}`);
     return response.status() === 200 ? (await response.json()).work.status : "unavailable";
@@ -49,7 +50,8 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
   expect(transcript.length).toBeGreaterThan(0);
 
   await page.reload();
-  await page.getByRole("button", { name: "Speech to text" }).click();
+  await selectWorkbenchService(page, "Speech to text");
+  await openWorkbenchSidebar(page);
   await page.getByRole("button", { name: fixtureName }).click();
   await expect(page.getByText(transcript, { exact: false })).toBeVisible();
   const reviewResponse = await page.request.get(`/api/jobs/${id}/transcript`);
@@ -115,6 +117,7 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
 
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
     await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });
+    await openWorkbenchSidebar(page);
     await page.getByRole("button", { name: "Sign out" }).click();
     await page.waitForURL("http://localhost:3199/");
     expect((await page.request.get("/api/jobs?service=stt")).status()).toBe(401);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, request, test } from "@playwright/test";
 import { watchSameOriginRequests } from "../support/browser-network";
+import { openWorkbenchSidebar } from "../support/workbench-ui";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(180_000);
@@ -80,7 +81,9 @@ test("owner can use chat and reopen a conversation from the sidebar", async ({ p
   await expect(followUpReply).toBeVisible({ timeout: 75000 });
   await expect(followUpReply).toHaveText(/\S+/);
   await expect(page.locator(".assistant-turn p")).toHaveCount(2);
+  await openWorkbenchSidebar(page);
   await page.getByRole("button", { name: "New chat" }).click();
+  await openWorkbenchSidebar(page);
   await page.getByRole("button", { name: /Remember the test code CLOUD-7426/ }).click();
   await expect(page.locator(".assistant-turn p")).toHaveCount(2);
   await expect(page.locator(".user-message img[alt='ocr-sample.png']")).toBeVisible();
