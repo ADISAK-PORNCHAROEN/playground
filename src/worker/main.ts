@@ -14,7 +14,7 @@ const environment = z.object({
   JOB_DB_SCHEMA: z.string().default("app"),
   WORKER_LEASE_MS: z.coerce.number().int().min(90_000).max(10 * 60_000).default(120_000),
   WORKER_CLEANUP_LEASE_MS: z.coerce.number().int().min(90_000).max(10 * 60_000).default(120_000),
-  WORKER_MAX_UPLOAD_BYTES: z.coerce.number().int().min(1).max(100 * 1024 * 1024).default(25 * 1024 * 1024),
+  WORKER_MAX_UPLOAD_BYTES: z.coerce.number().int().min(1).max(100 * 1024 * 1024).default(64 * 1024 * 1024),
   WORKER_MAX_RETRIES: z.coerce.number().int().min(1).max(20).default(8),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
   WORKER_IDLE_INTERVAL_MS: z.coerce.number().int().min(100).max(60_000).default(1_000),

@@ -5,6 +5,7 @@ import {
   historyItemToActive,
   isWorkbenchService,
   type ActiveWorkbenchItem,
+  type WorkbenchChatAttachment,
   type WorkbenchClient,
   type WorkbenchHistoryItem,
   type WorkbenchOperationResult,
@@ -30,6 +31,16 @@ function errorMessage(error: unknown, messages: WorkbenchMessages): string {
   }
 
   return error instanceof Error ? error.message : messages.errors.serviceFailed;
+}
+
+function localChatAttachment(file: File): WorkbenchChatAttachment {
+  const extension = file.name.split(".").pop()?.toLowerCase();
+  const mediaType = extension === "png"
+    ? "image/png"
+    : extension === "jpg" || extension === "jpeg"
+      ? "image/jpeg"
+      : "application/pdf";
+  return { filename: file.name, mediaType, size: file.size, previewFile: file };
 }
 
 export function useWorkbench(
@@ -152,6 +163,62 @@ export function useWorkbench(
     result: work.result ?? previous?.result ?? "",
   }), []);
 
+  const polledTask = activeItem?.kind === "task" ? activeItem : null;
+  const polledTaskId = polledTask?.jobId ?? null;
+  const polledTaskService = polledTask?.service ?? null;
+  const polledTaskStatus = polledTask?.status ?? null;
+  useEffect(() => {
+    if (
+      client.taskBackend !== "jobs" ||
+      !polledTaskId ||
+      !polledTaskService ||
+      !polledTaskStatus ||
+      polledTaskStatus === "completed" ||
+      polledTaskStatus === "partially-completed" ||
+      polledTaskStatus === "failed" ||
+      polledTaskStatus === "submission-unknown" ||
+      polledTaskStatus === "unknown"
+    ) return;
+
+    let stopped = false;
+    let requestInFlight = false;
+    const jobId = polledTaskId;
+    const service = polledTaskService;
+    const pollStatus = async () => {
+      if (stopped || requestInFlight) return;
+      requestInFlight = true;
+      try {
+        const response = await client.run({ kind: "refresh-status", service, jobId });
+        if (response.kind !== "task-work") throw new Error(messagesRef.current.errors.unexpectedResponse);
+        if (stopped) return;
+
+        setError("");
+        setActiveItem((current) => {
+          if (current?.kind !== "task" || current.jobId !== jobId) return current;
+          const updated = activeTask(response.work, current);
+          return updated.status === current.status && updated.result === current.result
+            ? current
+            : updated;
+        });
+        if (
+          response.work.status === "completed" ||
+          response.work.status === "partially-completed" ||
+          response.work.status === "failed"
+        ) void loadHistory();
+      } catch {
+        if (!stopped) setError(messagesRef.current.errors.statusRefreshFailed);
+      } finally {
+        requestInFlight = false;
+      }
+    };
+
+    const interval = window.setInterval(() => void pollStatus(), 2500);
+    return () => {
+      stopped = true;
+      window.clearInterval(interval);
+    };
+  }, [activeTask, client, loadHistory, polledTaskId, polledTaskService, polledTaskStatus]);
+
   const submit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
@@ -160,6 +227,15 @@ export function useWorkbench(
       if (service === "chat") {
         const submittedMessage = message.trim();
         if (!submittedMessage) return;
+        const submittedFile = file;
+        const persistedContent = submittedMessage;
+        const requestFingerprint = JSON.stringify([
+          submittedMessage,
+          submittedFile?.name ?? null,
+          submittedFile?.type ?? null,
+          submittedFile?.size ?? null,
+          submittedFile?.lastModified ?? null,
+        ]);
 
         if (
           client.chatBackend === "conversations" &&
@@ -170,12 +246,12 @@ export function useWorkbench(
           const previousRequest = pendingChatMessage.current;
           const idempotencyKey =
             previousRequest?.conversationId === (currentConversation?.id ?? null) &&
-            previousRequest.message === submittedMessage
+            previousRequest.message === requestFingerprint
               ? previousRequest.idempotencyKey
               : crypto.randomUUID();
           pendingChatMessage.current = {
             conversationId: currentConversation?.id ?? null,
-            message: submittedMessage,
+            message: requestFingerprint,
             idempotencyKey,
           };
           setBusy(true);
@@ -193,7 +269,7 @@ export function useWorkbench(
               setActiveItem(conversation);
               pendingChatMessage.current = {
                 conversationId: created.id,
-                message: submittedMessage,
+                message: requestFingerprint,
                 idempotencyKey,
               };
             }
@@ -202,6 +278,7 @@ export function useWorkbench(
               conversation.id,
               idempotencyKey,
               submittedMessage,
+              submittedFile,
             );
             const title =
               conversation.title === "New conversation"
@@ -209,6 +286,8 @@ export function useWorkbench(
                 : conversation.title;
             setActiveItem({ ...conversation, title, messages: nextMessages });
             setMessage((current) => current === submittedMessage ? "" : current);
+            setFile((current) => current === submittedFile ? null : current);
+            if (submittedFile) setFileInputKey((key) => key + 1);
             pendingChatMessage.current = null;
             await loadHistory();
           } catch (requestError) {
@@ -226,26 +305,28 @@ export function useWorkbench(
           const response = await client.run({
             kind: "submit-chat",
             message: submittedMessage,
-            file,
+            file: submittedFile,
           });
           if (response.kind !== "chat-response") throw new Error(messages.errors.unexpectedResponse);
 
           const item: ActiveWorkbenchItem = {
             kind: "chat",
             id: crypto.randomUUID(),
-            title: submittedMessage.trim().slice(0, 200),
+            title: submittedMessage.slice(0, 200),
             messages: [
               {
                 id: crypto.randomUUID(),
                 role: "user",
-                content: submittedMessage,
+                content: persistedContent,
                 createdAt: new Date().toISOString(),
+                attachment: submittedFile ? localChatAttachment(submittedFile) : null,
               },
               {
                 id: crypto.randomUUID(),
                 role: "assistant",
                 content: response.text,
                 createdAt: new Date().toISOString(),
+                attachment: null,
               },
             ],
           };
@@ -257,11 +338,11 @@ export function useWorkbench(
             upstreamId: null,
             status: "completed",
             result: response.text,
-            prompt: submittedMessage,
+            prompt: persistedContent,
           });
           setMessage((current) => current === submittedMessage ? "" : current);
-          setFile((current) => current === file ? null : current);
-          setFileInputKey((key) => key + 1);
+          setFile((current) => current === submittedFile ? null : current);
+          if (submittedFile) setFileInputKey((key) => key + 1);
         } catch (requestError) {
           setError(errorMessage(requestError, messagesRef.current));
         } finally {

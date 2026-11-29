@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { watchSameOriginRequests } from "../support/browser-network";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(180_000);
@@ -18,6 +19,7 @@ test("OCR finishes after leaving its page and reopens from history", async ({ pa
   await page.locator("#kc-login").click();
   await page.waitForURL("http://localhost:3199/**");
   await page.goto("/workbench");
+  const assertSameOriginRequests = watchSameOriginRequests(page);
   await page.getByRole("button", { name: "Document OCR" }).click();
   await page.locator("#file").setInputFiles("tests/fixtures/ocr-sample.png");
   const accepted = page.waitForResponse((response) => response.url().endsWith("/api/jobs") && response.request().method() === "POST");
@@ -65,4 +67,5 @@ test("OCR finishes after leaving its page and reopens from history", async ({ pa
     await expect(page).toHaveURL("http://localhost:3199/");
     expect((await page.request.get("/api/jobs?service=ocr")).status()).toBe(401);
   }
+  assertSameOriginRequests();
 });

@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { srt, type Segment } from "./stt-transcript";
 
 type Review = { segments: Segment[]; texts: string[]; revision: number };
-export function SttReview({ id, thai }: { id: string; thai: boolean }) {
+export function SttReview({ id, thai, video }: { id: string; thai: boolean; video: boolean }) {
   const [review, setReview] = useState<Review | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const audio = useRef<HTMLAudioElement>(null);
-  const labels = thai ? { title: "ตรวจสอบข้อความ", original: "ต้นฉบับ", edited: "ฉบับแก้ไข", save: "บันทึก", reload: "โหลดใหม่", noTime: "ไม่มีเวลาในผลลัพธ์ จึงไม่สามารถเลื่อนเสียงหรือส่งออก SRT ได้", failed: "ไม่สามารถโหลดหรือบันทึกได้", conflict: "ข้อมูลถูกแก้ไขจากหน้าต่างอื่น กรุณาโหลดใหม่" } : { title: "Review transcript", original: "Original", edited: "Edited", save: "Save edits", reload: "Reload", noTime: "Timestamps are unavailable; seeking and SRT export are disabled.", failed: "Could not load or save transcript.", conflict: "Another tab changed this transcript. Reload before saving." };
+  const media = useRef<HTMLMediaElement>(null);
+  const labels = thai ? { title: "ตรวจสอบข้อความ", original: "ต้นฉบับ", edited: "ฉบับแก้ไข", save: "บันทึก", reload: "โหลดใหม่", noTime: "ไม่มีเวลาในผลลัพธ์ จึงไม่สามารถเลื่อนเสียงหรือส่งออก SRT ได้", failed: "ไม่สามารถโหลดหรือบันทึกได้", conflict: "ข้อมูลถูกแก้ไขจากหน้าต่างอื่น กรุณาโหลดใหม่", video: "วิดีโอต้นฉบับ", audio: "เสียงต้นฉบับ" } : { title: "Review transcript", original: "Original", edited: "Edited", save: "Save edits", reload: "Reload", noTime: "Timestamps are unavailable; seeking and SRT export are disabled.", failed: "Could not load or save transcript.", conflict: "Another tab changed this transcript. Reload before saving.", video: "Original video", audio: "Original audio" };
   async function load(signal?: AbortSignal) {
     try { const response = await fetch(`/api/jobs/${id}/transcript`, { signal }); if (!response.ok) throw new Error(); setReview(await response.json()); setError(""); } catch { if (!signal?.aborted) setError(labels.failed); }
   }
@@ -25,10 +25,12 @@ export function SttReview({ id, thai }: { id: string; thai: boolean }) {
   const originalSrt = srt(review.segments, original); const editedSrt = srt(review.segments, review.texts);
   return <section aria-label={labels.title}>
     <h3>{labels.title}</h3>
-    <audio ref={audio} controls src={`/api/jobs/${id}/audio`} />
+    {video
+      ? <video className="stt-review-media" ref={(element) => { media.current = element; }} controls playsInline preload="metadata" aria-label={labels.video} src={`/api/jobs/${id}/audio`} />
+      : <audio className="stt-review-media" ref={(element) => { media.current = element; }} controls preload="metadata" aria-label={labels.audio} src={`/api/jobs/${id}/audio`} />}
     {!originalSrt && <p>{labels.noTime}</p>}
     {review.segments.map((segment, index) => <div key={index}>
-      {segment.start !== null && segment.end !== null && <button type="button" onClick={() => { if (audio.current) { audio.current.currentTime = segment.start ?? 0; void audio.current.play(); } }}>{segment.start.toFixed(2)}s</button>}
+      {segment.start !== null && segment.end !== null && <button type="button" onClick={() => { if (media.current) { media.current.currentTime = segment.start ?? 0; void media.current.play(); } }}>{segment.start.toFixed(2)}s</button>}
       <p>{labels.original}: {segment.text}</p>
       <textarea aria-label={`${labels.edited} ${index + 1}`} value={review.texts[index]} maxLength={10000} onChange={(event) => setReview({ ...review, texts: review.texts.map((text, i) => i === index ? event.target.value : text) })} />
     </div>)}
