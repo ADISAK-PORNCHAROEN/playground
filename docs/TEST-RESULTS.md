@@ -1,6 +1,6 @@
 # Verification results
 
-Run date: 2026-11-29 (Asia/Bangkok)
+Run date: 2026-11-30 (Asia/Bangkok)
 
 ## Passed
 
@@ -14,21 +14,31 @@ Run date: 2026-11-29 (Asia/Bangkok)
 - `node tests/support/run-auth-e2e.mjs --worker --secure`: live OCR upload, background processing after leaving the module, result/history reopen, per-page edit persistence, stale revision rejection, TXT download, delete and sign-out; isolated schema, bucket, upstream job and realm cleanup completed
 - `node tests/support/run-auth-e2e.mjs --stt --secure`: generated speech WAV processed by the deployed STT API using turbo; transcript reopened, edits persisted without changing the original, stale revision rejected, audio loaded, TXT and available SRT exports downloaded, then app/object/upstream deletion was confirmed; isolated schema, bucket and realm cleanup completed
 - `node tests/support/run-auth-e2e.mjs --chat-mock --secure`: 2 passed; conversation persistence, reopening, context forwarding and a simulated upstream failure without a false answer
+- `node tests/support/run-auth-e2e.mjs --chat-mock --secure` (Chat attachment preview update): 2 passed; removed the dedicated link input, uploaded a synthetic PNG, served its preview through the owner-authenticated route, reopened history with the image still visible, rejected an anonymous image request (401), deleted the conversation and confirmed the image route returned 404, preserved chat context and simulated an upstream failure without a false answer. The isolated schema, bucket and Keycloak realm were removed.
+- 2026-11-30 browser checks: `node tests/support/run-auth-e2e.mjs --worker --secure` passed live OCR history, editing, conflict, export, delete and sign-out; `--stt --secure` passed against the user-provided `C:\Users\Fluke\Downloads\video.mp4` (281.68-second MP4), including background completion, history reopen, transcript edit/conflict, video playback, TXT/SRT export and confirmed app/object/upstream deletion. `--chat --secure` passed both live Chat API browser journeys, including file upload, same-origin preview, history reopen, follow-up send and cleanup. `--chat-mock --secure` passed the deterministic persistence/failure journey. All generated schemas, buckets, test realms and upstream jobs were removed.
+- The Chat, OCR and STT browser journeys record page network requests and assert all requests stay on the Next.js app origin; the live OCR, live STT MP4, live Chat, and Chat mock runs passed this assertion. Upstream traffic therefore originates from the server/worker paths, not the browser.
+- `npm run test:unit`: 44 passed, 0 failed, 4 skipped.
+- `npx tsc --noEmit`: passed.
+- `npm run lint`: passed with one pre-existing `@next/next/no-img-element` warning in `src/features/workbench/ocr-review.tsx`; the new private Chat image preview adds no warning.
+- `$env:NEXT_DIST_DIR='.next-verify-preview'; npm run build`: passed; the generated Next.js `tsconfig.json` include entries were reverted after the build.
+- Applied `migrations/0201_chat_message_attachments.sql` transactionally to the configured `chat` schema after confirming `chat.messages` existed and the attachment table did not.
+- Live browser check on `http://localhost:3100/workbench`: the Chat composer no longer shows a link field. The user-requested `915350596_30509128928687525_2964152376350006955_n.jpg` is displayed above its message in the reopened MOPH Meet conversation; the loaded image measured 1280×720 in the browser. Its bytes were restored to private MinIO and linked to the existing message from the user's local file without resending the image or question to the Chat API. The earlier live question returned the three Telemedicine roles described in the infographic.
+- Live OCR capability at `http://192.168.1.112:8001/api/v1/ocr/capabilities`: reported JPEG, PNG and PDF support with a 20 MiB upload limit, matching the Chat upload allowlist.
 - STT deletion probe against a random nonexistent ID: invalid bearer token returned 401; configured local token returned 404. No existing STT job was targeted.
 
 All integration and E2E data was synthetic and scoped to a generated test schema, bucket, realm, or upstream job. The fixtures removed the resources they created.
 
 ## Failed or unavailable
 
-- `node tests/support/run-auth-e2e.mjs --chat --secure`: the real Chat provider returned HTTP 502 on the first message, so the second live conversation test did not run. The mock E2E pass does not replace this live failure.
-- Chat attachment persistence is not implemented in the durable conversation flow. The UI discloses this limitation.
-- Provider data-retention terms have not been verified; do not use sensitive content in Chat until that is resolved.
+- An earlier live Chat request returned HTTP 502; the current E2E's live chat requests succeeded on 2026-11-30. This is a point-in-time check, not an uptime guarantee. Provider data-retention terms have not been verified; do not use sensitive content in Chat until that is resolved.
+- Chat conversation history persists in PostgreSQL and recent turns are sent as one flattened `message` to the existing API. In a live synthetic probe, asking for `CLOUD-7426` from an earlier turn returned `OK`; provider-side contextual recall is therefore not verified/reliable. The mock verifies history forwarding only, not model memory. Older attachments are not re-uploaded on follow-up turns.
+- Chat attachments are now retained in private MinIO until conversation deletion; MinIO versioning may preserve noncurrent object versions. Attachments sent before this migration generally had no retained bytes and cannot display an image preview; the MOPH Meet image above is an exception restored from the user's local source. A later question still does not reprocess an earlier file automatically; attach it again when needed.
+- Chat intentionally has no dedicated link field. URLs typed into a normal message are not fetched by Playground; live URL retrieval was not tested.
 - Sign-out clears the local Auth.js session; it does not explicitly terminate the Keycloak SSO session.
 - OCR partial-page failure was not exercised against the live OCR service. Unit tests cover partial-result handling.
 - Restart recovery and expiry are verified with isolated PostgreSQL lease/recovery integration tests; a process-kill/restart against a live upstream job was not run.
 - Authenticated mobile service journeys were not run. Mobile browser coverage is limited to module navigation, sidebar use, and language persistence.
 - OCR/STT review editing and playback controls were tested in the desktop browser only; mobile-specific editor behavior remains unverified.
-- OCR page editing/conflict handling and STT segment editing, audio seeking and TXT/SRT export remain unfinished.
 - History search/status filters and duplicate-upload detection remain unfinished.
 
 ## Runtime

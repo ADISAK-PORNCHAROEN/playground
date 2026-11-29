@@ -18,11 +18,19 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 export type WorkbenchChatRole = "user" | "assistant";
 
+export type WorkbenchChatAttachment = {
+  filename: string;
+  mediaType: "application/pdf" | "image/png" | "image/jpeg";
+  size: number;
+  previewFile?: File;
+};
+
 export type WorkbenchChatMessage = {
   id: string;
   role: WorkbenchChatRole;
   content: string;
   createdAt: string;
+  attachment: WorkbenchChatAttachment | null;
 };
 
 export type WorkbenchConversation = {
@@ -112,6 +120,7 @@ export type WorkbenchClient = {
     id: string,
     idempotencyKey: string,
     message: string,
+    file: File | null,
   ) => Promise<WorkbenchChatMessage[]>;
   deleteConversation?: (id: string) => Promise<void>;
 };
@@ -230,11 +239,34 @@ export function parseConversationMessage(value: unknown): WorkbenchChatMessage {
   ) {
     throw new Error("Invalid conversation message");
   }
+  let attachment: WorkbenchChatAttachment | null = null;
+  if (value.attachment !== null) {
+    if (
+      !isRecord(value.attachment) ||
+      typeof value.attachment.filename !== "string" ||
+      !value.attachment.filename ||
+      (value.attachment.mediaType !== "application/pdf" &&
+        value.attachment.mediaType !== "image/png" &&
+        value.attachment.mediaType !== "image/jpeg") ||
+      typeof value.attachment.size !== "number" ||
+      !Number.isInteger(value.attachment.size) ||
+      value.attachment.size < 1 ||
+      value.attachment.size > 20 * 1024 * 1024
+    ) {
+      throw new Error("Invalid conversation attachment");
+    }
+    attachment = {
+      filename: value.attachment.filename,
+      mediaType: value.attachment.mediaType,
+      size: value.attachment.size,
+    };
+  }
   return {
     id: value.id,
     role: value.role,
     content: value.content,
     createdAt: value.createdAt,
+    attachment,
   };
 }
 
@@ -283,6 +315,7 @@ export function historyItemToActive(item: WorkbenchHistoryItem): ActiveWorkbench
         role: "user",
         content: item.prompt,
         createdAt: item.createdAt,
+        attachment: null,
       });
     }
     if (item.result) {
@@ -291,6 +324,7 @@ export function historyItemToActive(item: WorkbenchHistoryItem): ActiveWorkbench
         role: "assistant",
         content: item.result,
         createdAt: item.createdAt,
+        attachment: null,
       });
     }
     return {

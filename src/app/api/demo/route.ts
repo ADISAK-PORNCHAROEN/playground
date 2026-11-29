@@ -2,6 +2,7 @@ import {
   authenticationFailureResponse,
   requireOwnerWhenEnforced,
 } from "@/server/auth";
+import { validateChatUpload } from "@/server/chat-upload-policy";
 
 const services = {
   ocr: process.env.OCR_API_URL ?? "http://192.168.1.112:8001",
@@ -29,6 +30,13 @@ export async function POST(request: Request) {
     const id = data.get("id");
     const file = data.get("file");
     if (service !== "ocr" && service !== "stt" && service !== "chat") return Response.json({ error: "Invalid service" }, { status: 400 });
+    if (service === "chat" && file !== null) {
+      if (!(file instanceof File)) return Response.json({ error: "Invalid chat attachment." }, { status: 400 });
+      const failure = await validateChatUpload(file);
+      if (failure === "empty") return Response.json({ error: "The attached file is empty." }, { status: 400 });
+      if (failure === "too-large") return Response.json({ error: "Chat attachments must be 20 MiB or smaller." }, { status: 413 });
+      if (failure === "unsupported-type") return Response.json({ error: "Chat accepts PDF, PNG, and JPEG files only." }, { status: 415 });
+    }
     if (file instanceof File && file.size > 25 * 1024 * 1024) return Response.json({ error: "File exceeds the demo limit of 25 MB." }, { status: 413 });
     if (service === "ocr" && file instanceof File && file.size > 20 * 1024 * 1024) return Response.json({ error: "OCR accepts files up to 20 MB." }, { status: 413 });
     const form = new FormData();

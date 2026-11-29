@@ -4,7 +4,7 @@ Status: **proposed target**, 2026-11-29. This document distinguishes the running
 
 ## Current implementation
 
-The Next.js application serves the landing page and a single client-side workbench. A temporary HTTP Basic gate protects the workbench and its single demo API; that API forwards OCR, STT and chat calls to configured upstream services. OCR and STT status checks are manual. A limited demo history in PostgreSQL retains titles, upstream job IDs, status and viewed results; original files are not retained by the application. There is no Keycloak session, MinIO integration or worker. The demo must remain loopback-only. The current source of truth is `src/app/workbench/page.tsx`, `src/app/api/demo/route.ts`, and `src/proxy.ts`; see [DEMO.md](DEMO.md).
+The Next.js application serves the landing page and a single workbench. The durable path uses a Keycloak-backed, single-owner session; OCR/STT jobs and edits live in PostgreSQL, their originals and artifacts live in a private MinIO bucket, and `src/worker/main.ts` processes jobs independently of the browser. Chat conversations use the PostgreSQL `chat` schema and keep optional PDF/PNG/JPEG attachments in private MinIO until the conversation is deleted. Chat sends the recent message text and the current attachment to its configured upstream API; it does not re-send older files automatically. A local demo fallback remains in `src/app/api/demo/route.ts`. See `src/app/workbench/page.tsx`, `src/app/api/jobs/route.ts`, `src/app/api/conversations/route.ts`, `src/worker/main.ts` and [DEMO.md](DEMO.md).
 
 ## Target system
 

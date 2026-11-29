@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { SttReview } from "./stt-review";
-import type { FormEventHandler } from "react";
+import { useEffect, useRef, type FormEventHandler } from "react";
 import { UiIcon } from "@/components/ui/icon";
 import { signOutFromWorkbench } from "./sign-out-action";
 import { englishWorkbenchMessages, type WorkbenchLocale, type WorkbenchMessages } from "./messages";
 import type { ActiveWorkbenchItem, WorkbenchHistoryItem, WorkbenchService } from "./model";
 import { OcrReview } from "./ocr-review";
+import { TaskProgress } from "./task-progress";
 
 type SidebarProps = {
   service: WorkbenchService;
@@ -28,6 +29,22 @@ const toolIcons = {
   ocr: "ocr",
   stt: "stt",
 } as const;
+
+function ChatImagePreview({ file, message = false }: { file: File; message?: boolean }) {
+  const previewRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const preview = URL.createObjectURL(file);
+    const element = previewRef.current;
+    if (element) element.style.backgroundImage = `url("${preview}")`;
+    return () => {
+      URL.revokeObjectURL(preview);
+      if (element) element.style.backgroundImage = "";
+    };
+  }, [file]);
+
+  return <div ref={previewRef} className={"attached-image-preview " + (message ? "message-image-preview" : "")} role="img" aria-label={"Preview of " + file.name} />;
+}
 
 export function WorkbenchSidebar({
   service,
@@ -206,7 +223,31 @@ export function ChatPanel({
             {conversationMessages.map((message) => message.role === "user" ? (
               <div className="user-turn" key={message.id}>
                 <span className="turn-label">{messages.chat.userLabel}</span>
-                <div className="user-message">{message.content}</div>
+                <div className="user-message">
+                  {message.attachment && (
+                    <div className="user-attachment-preview">
+                      {message.attachment.mediaType.startsWith("image/") ? (
+                        message.attachment.previewFile ? (
+                          <ChatImagePreview file={message.attachment.previewFile} message />
+                        ) : (
+                          // The owner-authorized route is private and cannot use a public image optimizer URL.
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={"/api/conversations/" + encodeURIComponent(currentConversation.id) + "/messages/" + encodeURIComponent(message.id) + "/attachment"}
+                            alt={message.attachment.filename}
+                            loading="lazy"
+                          />
+                        )
+                      ) : (
+                        <div className="user-attachment-document">
+                          <UiIcon name="ocr" />
+                          <span>{message.attachment.filename}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {message.content}
+                </div>
               </div>
             ) : (
               <div className="assistant-turn" key={message.id}>
@@ -233,6 +274,7 @@ export function ChatPanel({
             id="message"
             aria-label={messages.chat.messageLabel}
             value={message}
+            disabled={busy}
             onChange={(event) => onMessageChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -244,38 +286,38 @@ export function ChatPanel({
             required
             maxLength={10000}
           />
-          {!persistentChat && file && (
+          {file && (
             <div className="attached-file">
-              <span>{file.name}</span>
-              <button type="button" onClick={onRemoveFile} aria-label={messages.chat.removeAttachment}>×</button>
+              {file.type.startsWith("image/") ? <ChatImagePreview file={file} /> : <div className="attached-image-placeholder" aria-hidden="true"><UiIcon name="ocr" /></div>}
+              <div className="attached-file-details">
+                <span>{file.name}</span>
+                <small>{file.type || "Document"}</small>
+              </div>
+              <button type="button" disabled={busy} onClick={onRemoveFile} aria-label={messages.chat.removeAttachment}>×</button>
             </div>
           )}
           <div className="composer-actions">
-            {!persistentChat && (
-              <>
-                <label className="attach-button" htmlFor="chat-file" title={messages.chat.attachFile}>
-                  <UiIcon name="plus" />
-                  <span>{messages.chat.attachLabel}</span>
-                </label>
-                <input
-                  key={fileInputKey}
-                  className="visually-hidden"
-                  id="chat-file"
-                  type="file"
-                  accept=".txt,.pdf,.png,.jpg,.jpeg"
-                  onChange={(event) => onFileChange(event.target.files?.[0] ?? null)}
-                />
-              </>
-            )}
+            <label className="attach-button" htmlFor="chat-file" title={messages.chat.attachFile}>
+              <UiIcon name="plus" />
+              <span>{messages.chat.attachLabel}</span>
+            </label>
+            <input
+              key={fileInputKey}
+              className="visually-hidden"
+              id="chat-file"
+              type="file"
+              disabled={busy}
+              accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+              onChange={(event) => onFileChange(event.target.files?.[0] ?? null)}
+            />
             <button className="send-button" type="submit" disabled={busy || !message.trim()} aria-label={messages.tools.chat.actionLabel}>
               <UiIcon name="arrow" />
             </button>
           </div>
         </div>
         <p className="composer-note">
-          {persistentChat
-            ? `${messages.chat.persistentMemoryNotice} ${messages.chat.attachmentsUnavailable}`
-            : messages.chat.memoryNotice}
+          {persistentChat ? messages.chat.persistentMemoryNotice : messages.chat.memoryNotice}
+          {" "}{persistentChat ? messages.chat.attachmentHint : messages.chat.demoAttachmentHint}
         </p>
       </form>
     </>
@@ -354,7 +396,7 @@ export function TaskPanel({
               className="visually-hidden"
               id="file"
               type="file"
-              accept={service === "ocr" ? ".pdf,.png,.jpg,.jpeg" : "audio/*"}
+              accept={service === "ocr" ? ".pdf,.png,.jpg,.jpeg" : "audio/*,.mp4,video/mp4"}
               onChange={(event) => onFileChange(event.target.files?.[0] ?? null)}
               required
             />
@@ -407,9 +449,12 @@ export function TaskPanel({
               </div>
             </div>
           )}
+          {taskBackend === "jobs" && currentTask && (
+            <TaskProgress service={service} status={currentTask.status} copy={messages.task.progress} />
+          )}
         </section>
         <section className="result-pane">
-          {service === "stt" && taskBackend === "jobs" && currentTask?.status === "completed" && <SttReview key={currentTask.id} id={currentTask.id} thai={messages.navigation.language === "ภาษา"} />}
+          {service === "stt" && taskBackend === "jobs" && currentTask?.status === "completed" && <SttReview key={currentTask.id} id={currentTask.id} thai={messages.navigation.language === "ภาษา"} video={currentTask.title.toLowerCase().endsWith(".mp4")} />}
           <div className="result-pane-header">
             <div>
               <h2>{messages.task.result}</h2>

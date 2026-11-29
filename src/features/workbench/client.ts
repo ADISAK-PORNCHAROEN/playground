@@ -254,17 +254,21 @@ async function sendConversationMessage(
   id: string,
   idempotencyKey: string,
   message: string,
+  file: File | null,
 ): Promise<WorkbenchChatMessage[]> {
-  const body = JSON.stringify({ idempotencyKey, message });
-  if (new TextEncoder().encode(body).byteLength > 32 * 1024) {
+  if (new TextEncoder().encode(message).byteLength > 10 * 1024) {
     throw new WorkbenchClientError("message-too-large");
   }
+
+  const body = new FormData();
+  body.set("idempotencyKey", idempotencyKey);
+  body.set("message", message);
+  if (file) body.set("file", file);
 
   let response: Response;
   try {
     response = await fetch(`/api/conversations/${encodeURIComponent(id)}/messages`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
       body,
     });
   } catch {

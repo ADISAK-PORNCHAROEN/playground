@@ -3,8 +3,9 @@ import { apiFailure, jobs, newAttemptId, ownerId, publicWork, sameOrigin } from 
 import type { ObjectKey, WorkId } from "@/server/jobs/domain";
 import type { UploadStage } from "@/server/jobs/repository-types";
 import { createMinioStore } from "@/server/storage/minio";
+import { MAX_JOB_REQUEST_BYTES, MAX_STT_UPLOAD_BYTES, validateSttUpload } from "@/server/jobs/upload-policy";
 
-const maxRequestBytes = 26 * 1024 * 1024;
+const maxRequestBytes = MAX_JOB_REQUEST_BYTES;
 
 async function boundedForm(request: Request): Promise<FormData> {
   if (!request.body) throw new Error("Missing request body");
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
     const service = form.get("service");
     const file = form.get("file");
     if ((service !== "ocr" && service !== "stt") || !(file instanceof File) || file.size === 0) return Response.json({ error: "Choose a valid file and service." }, { status: 400 });
-    const maximum = (service === "ocr" ? 20 : 25) * 1024 * 1024;
+    const maximum = service === "ocr" ? 20 * 1024 * 1024 : MAX_STT_UPLOAD_BYTES;
     if (file.size > maximum) return Response.json({ error: "File is too large." }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
     let contentType = file.type || "application/octet-stream";
@@ -62,8 +63,13 @@ export async function POST(request: Request) {
       const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
       if (!(isPdf || isPng || isJpeg)) return Response.json({ error: "OCR supports PDF, PNG, or JPEG files." }, { status: 400 });
       contentType = isPdf ? "application/pdf" : isPng ? "image/png" : "image/jpeg";
-    } else if (!/\.(wav|mp3|m4a|mp4|mpeg|mpga|webm|ogg|flac)$/i.test(file.name)) {
-      return Response.json({ error: "Choose a supported audio file." }, { status: 400 });
+    } else {
+      const validation = validateSttUpload({ filename: file.name, declaredContentType: contentType, bytes });
+      if (validation.kind === "rejected") {
+        const error = validation.reason === "invalid-mp4" ? "The MP4 file is invalid." : "Choose a supported audio or MP4 video file.";
+        return Response.json({ error }, { status: 400 });
+      }
+      contentType = validation.contentType;
     }
     const workId = randomUUID() as WorkId;
     const key = `works/${workId}/original` as ObjectKey;

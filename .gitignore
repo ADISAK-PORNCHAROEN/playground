@@ -45,6 +45,10 @@ next-env.d.ts
 
 /.next-e2e/
 /.next-auth-investigation/
+/.next-verify/
+/.next-verify-final/
+/.next-verify-preview/
+/.next-verify-current/
 
 /test-results/
 

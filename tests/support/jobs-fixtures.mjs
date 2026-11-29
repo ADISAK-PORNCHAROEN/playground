@@ -80,6 +80,8 @@ export async function createJobsFixtures() {
     await pool.query(sttMigration.replaceAll("app.", `"${schema}".`));
     const chatMigration = await readFile("migrations/0200_chat_conversations.sql", "utf8");
     await pool.query(chatMigration.replace("CREATE SCHEMA IF NOT EXISTS chat;", "").replaceAll("chat.", `"${schema}".`));
+    const chatAttachmentMigration = await readFile("migrations/0201_chat_message_attachments.sql", "utf8");
+    await pool.query(chatAttachmentMigration.replaceAll("chat.", `"${schema}".`));
     await client.send(new CreateBucketCommand({ Bucket: bucket })); bucketCreated = true;
     return { env: { E2E_ISOLATED_DATABASE_URL: database.toString(), E2E_JOB_SCHEMA: schema, MINIO_BUCKET: bucket }, cleanup };
   } catch {

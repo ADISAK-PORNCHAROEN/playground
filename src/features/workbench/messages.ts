@@ -1,4 +1,4 @@
-import type { TaskStatus, WorkbenchService } from "./model";
+import type { TaskService, TaskStatus, WorkbenchService } from "./model";
 
 type ToolMessages = {
   title: string;
@@ -41,7 +41,8 @@ export type WorkbenchMessages = {
     pending: string;
     persistentMemoryNotice: string;
     persistentWelcomeDescription: string;
-    attachmentsUnavailable: string;
+    attachmentHint: string;
+    demoAttachmentHint: string;
     deleteConversation: string;
     deleteConversationConfirm: string;
     messageLabel: string;
@@ -61,6 +62,17 @@ export type WorkbenchMessages = {
     working: string;
     status: string;
     submitted: string;
+    progress: {
+      title: string;
+      descriptions: Record<TaskStatus, string>;
+      stages: {
+        queued: string;
+        submitting: string;
+        processing: Record<TaskService, string>;
+        capturing: string;
+        completed: string;
+      };
+    };
     refreshStatus: string;
     viewResult: string;
     result: string;
@@ -86,6 +98,7 @@ export type WorkbenchMessages = {
     historySaveFailed: string;
     unexpectedResponse: string;
     serviceFailed: string;
+    statusRefreshFailed: string;
     submissionUnknown: string;
     messageTooLarge: string;
   };
@@ -111,7 +124,7 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
       title: "Speech to text",
       subtitle: "Turn an audio recording into a readable transcript.",
       actionLabel: "Transcribe audio",
-      fileHint: "Audio file · Turbo model · up to 25 MB",
+      fileHint: "Audio or MP4 video · Turbo model · up to 64 MiB",
       badge: "TURBO",
     },
   },
@@ -146,7 +159,8 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
     pending: "Thinking…",
     persistentMemoryNotice: "Recent messages in this conversation provide context; the latest 40 messages are included with each request.",
     persistentWelcomeDescription: "Ask a question to start this conversation.",
-    attachmentsUnavailable: "File attachments are not available in persistent chats yet.",
+    attachmentHint: "PDF, PNG, or JPG attachments stay with this conversation until you delete it.",
+    demoAttachmentHint: "In local demo, attachments are not saved in chat history.",
     deleteConversation: "Delete conversation",
     deleteConversationConfirm: "Delete this conversation and all of its messages? This cannot be undone.",
     messageLabel: "Your message",
@@ -166,6 +180,27 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
     working: "Working…",
     status: "TASK STATUS",
     submitted: "submitted",
+    progress: {
+      title: "Processing progress",
+      descriptions: {
+        queued: "Waiting for a worker to pick up this job.",
+        submitting: "Sending the file to the connected service.",
+        "submission-unknown": "We could not confirm whether the service accepted this job. Check recent tasks before uploading again.",
+        running: "The connected service is processing your file.",
+        capturing: "Fetching and saving the result.",
+        completed: "The result is ready.",
+        "partially-completed": "The result is ready, with some pages or segments unavailable.",
+        failed: "This job did not finish. Your uploaded file remains available for a retry.",
+        unknown: "The current job state is unavailable. Refresh the status to check again.",
+      },
+      stages: {
+        queued: "Queued",
+        submitting: "Sending to service",
+        processing: { ocr: "Reading document", stt: "Transcribing audio" },
+        capturing: "Saving result",
+        completed: "Ready",
+      },
+    },
     refreshStatus: "Refresh status",
     viewResult: "View result",
     result: "Result",
@@ -201,6 +236,7 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
     historySaveFailed: "Could not save this item to history. Check your database connection.",
     unexpectedResponse: "Unexpected response from service.",
     serviceFailed: "The service could not complete this request.",
+    statusRefreshFailed: "Could not refresh job progress. The app will try again automatically.",
     submissionUnknown: "We could not confirm whether the upload was accepted. The task was not retried. Check recent tasks before uploading again.",
     messageTooLarge: "This message is too large to send. Shorten it and try again.",
   },
@@ -233,7 +269,7 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
       title: "แปลงเสียงเป็นข้อความ",
       subtitle: "แปลงไฟล์เสียงเป็นข้อความที่อ่านได้",
       actionLabel: "ถอดเสียง",
-      fileHint: "ไฟล์เสียง · โมเดล Turbo · ไม่เกิน 25 MB",
+      fileHint: "ไฟล์เสียงหรือวิดีโอ MP4 · Turbo · ไม่เกิน 64 MiB",
       badge: "TURBO",
     },
   },
@@ -268,7 +304,8 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
     pending: "กำลังคิด…",
     persistentMemoryNotice: "ข้อความล่าสุดในแชตนี้ใช้เป็นบริบท โดยแต่ละครั้งจะส่งข้อความย้อนหลังไม่เกิน 40 ข้อความ",
     persistentWelcomeDescription: "พิมพ์คำถามเพื่อเริ่มบทสนทนานี้",
-    attachmentsUnavailable: "ขณะนี้แชตแบบหลายข้อความยังไม่รองรับไฟล์แนบ",
+    attachmentHint: "ไฟล์ PDF, PNG หรือ JPG จะอยู่ในประวัติแชตจนกว่าคุณจะลบบทสนทนา",
+    demoAttachmentHint: "ในโหมดสาธิต ไฟล์แนบจะไม่ถูกบันทึกไว้ในประวัติแชต",
     deleteConversation: "ลบบทสนทนา",
     deleteConversationConfirm: "ลบบทสนทนานี้และข้อความทั้งหมดหรือไม่ การดำเนินการนี้ย้อนกลับไม่ได้",
     messageLabel: "ข้อความของคุณ",
@@ -288,6 +325,27 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
     working: "กำลังทำงาน…",
     status: "สถานะงาน",
     submitted: "ส่งแล้ว",
+    progress: {
+      title: "ความคืบหน้าการประมวลผล",
+      descriptions: {
+        queued: "กำลังรอ worker รับงานนี้",
+        submitting: "กำลังส่งไฟล์ไปยังบริการที่เชื่อมต่อ",
+        "submission-unknown": "ยังยืนยันไม่ได้ว่าบริการรับงานหรือไม่ โปรดตรวจสอบงานล่าสุดก่อนอัปโหลดซ้ำ",
+        running: "บริการกำลังประมวลผลไฟล์ของคุณ",
+        capturing: "กำลังดึงและบันทึกผลลัพธ์",
+        completed: "ผลลัพธ์พร้อมแล้ว",
+        "partially-completed": "ผลลัพธ์พร้อมแล้ว แต่มีบางหน้าหรือบางช่วงที่ประมวลผลไม่ได้",
+        failed: "งานนี้ไม่สำเร็จ ไฟล์ที่อัปโหลดยังคงอยู่และลองใหม่ได้",
+        unknown: "ไม่สามารถอ่านสถานะล่าสุดได้ กดตรวจสอบสถานะเพื่อลองอีกครั้ง",
+      },
+      stages: {
+        queued: "เข้าคิวแล้ว",
+        submitting: "ส่งไปยังบริการ",
+        processing: { ocr: "กำลังอ่านเอกสาร", stt: "กำลังถอดเสียง" },
+        capturing: "กำลังบันทึกผล",
+        completed: "พร้อมใช้งาน",
+      },
+    },
     refreshStatus: "ตรวจสอบสถานะ",
     viewResult: "ดูผลลัพธ์",
     result: "ผลลัพธ์",
@@ -323,6 +381,7 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
     historySaveFailed: "บันทึกงานนี้ลงประวัติไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อฐานข้อมูล",
     unexpectedResponse: "ได้รับคำตอบจากบริการในรูปแบบที่ไม่คาดหมาย",
     serviceFailed: "บริการไม่สามารถดำเนินการตามคำขอนี้ได้",
+    statusRefreshFailed: "ตรวจสอบความคืบหน้าไม่สำเร็จ ระบบจะลองตรวจสอบอีกครั้งโดยอัตโนมัติ",
     submissionUnknown: "ไม่สามารถยืนยันได้ว่าบริการรับไฟล์แล้วหรือไม่ ระบบไม่ได้ส่งซ้ำ โปรดตรวจสอบงานล่าสุดก่อนอัปโหลดอีกครั้ง",
     messageTooLarge: "ข้อความนี้ยาวเกินไป โปรดย่อข้อความแล้วลองอีกครั้ง",
   },
