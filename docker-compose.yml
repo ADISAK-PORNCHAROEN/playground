@@ -1,0 +1,44 @@
+services:
+  web:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_WORKBENCH_DURABLE: "1"
+    environment: &app_environment
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      OCR_API_URL: ${OCR_API_URL:?Set OCR_API_URL}
+      STT_API_URL: ${STT_API_URL:?Set STT_API_URL}
+      CHAT_API_URL: ${CHAT_API_URL:?Set CHAT_API_URL}
+      STT_DELETE_TOKEN: ${STT_DELETE_TOKEN:-}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:?Set MINIO_ENDPOINT}
+      MINIO_BUCKET: ${MINIO_BUCKET:?Set MINIO_BUCKET}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?Set MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?Set MINIO_SECRET_KEY}
+      AUTH_KEYCLOAK_ISSUER: ${AUTH_KEYCLOAK_ISSUER:?Set AUTH_KEYCLOAK_ISSUER}
+      AUTH_KEYCLOAK_ID: ${AUTH_KEYCLOAK_ID:?Set AUTH_KEYCLOAK_ID}
+      AUTH_KEYCLOAK_SECRET: ${AUTH_KEYCLOAK_SECRET:?Set AUTH_KEYCLOAK_SECRET}
+      AUTH_KEYCLOAK_OWNER_SUBJECT: ${AUTH_KEYCLOAK_OWNER_SUBJECT:?Set AUTH_KEYCLOAK_OWNER_SUBJECT}
+      AUTH_SECRET: ${AUTH_SECRET:?Set AUTH_SECRET}
+      AUTH_URL: ${AUTH_URL:?Set AUTH_URL}
+      AUTH_ENFORCE_OWNER: "true"
+    ports:
+      - "3004:3000"
+    networks:
+      - postgres
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_WORKBENCH_DURABLE: "1"
+    environment: *app_environment
+    command: ["./node_modules/.bin/tsx", "src/worker/main.ts"]
+    networks:
+      - postgres
+    restart: unless-stopped
+
+networks:
+  postgres:
+    external: true
+    name: postgres_archon_postgres_network
