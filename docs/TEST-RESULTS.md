@@ -4,6 +4,8 @@ Run date: 2026-11-30 (Asia/Bangkok)
 
 ## Passed
 
+- Refactor working tree, 2026-11-30: `npx playwright test tests/e2e/workbench.spec.ts` passed 6 desktop/mobile navigation and language tests, including new OCR/STT route URLs. `node tests/support/run-auth-e2e.mjs --chat --secure` passed 2 desktop journeys using the live Chat provider; `--chat-mock --secure --mobile` passed 2 mobile journeys against the mock. Both exercise image attachment, history, and deletion confirmation. `--worker --secure` and `--worker --secure --mobile` passed live OCR upload, result, editing, history and delete confirmation. `--stt --secure` and `--stt --secure --mobile` passed synthetic audio through the live STT worker, transcript review, export and delete confirmation. The helpers reported isolated schema, bucket, upstream job and realm cleanup. Browser network assertions check page requests stay on the app origin.
+- Refactor static bundle check: 16 files under `.next-verify/static` did not contain the configured values of `AUTH_SECRET`, `AUTH_KEYCLOAK_SECRET`, `MINIO_SECRET_KEY`, `STT_DELETE_TOKEN`, `DATABASE_URL`, `OCR_API_URL`, `STT_API_URL` or `CHAT_API_URL`. This checks these configured values only; it is not a general secret scan.
 - `npm run lint`
 - `npx tsc --noEmit`
 - `npm run build` with the owner-only and durable workspace flags enabled in the ignored local environment
@@ -30,6 +32,7 @@ All integration and E2E data was synthetic and scoped to a generated test schema
 
 ## Failed or unavailable
 
+- No pre-refactor screenshots were captured during this run. Desktop/mobile browser behavior was tested, but a screenshot-by-screenshot comparison against issue #10 was not completed. No deployment was performed.
 - An earlier live Chat request returned HTTP 502; the current E2E's live chat requests succeeded on 2026-11-30. This is a point-in-time check, not an uptime guarantee. Provider data-retention terms have not been verified; do not use sensitive content in Chat until that is resolved.
 - Chat conversation history persists in PostgreSQL and recent turns are sent as one flattened `message` to the existing API. In a live synthetic probe, asking for `CLOUD-7426` from an earlier turn returned `OK`; provider-side contextual recall is therefore not verified/reliable. The mock verifies history forwarding only, not model memory. Older attachments are not re-uploaded on follow-up turns.
 - Chat attachments are now retained in private MinIO until conversation deletion; MinIO versioning may preserve noncurrent object versions. Attachments sent before this migration generally had no retained bytes and cannot display an image preview; the MOPH Meet image above is an exception restored from the user's local source. A later question still does not reprocess an earlier file automatically; attach it again when needed.
