@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { encode } from "next-auth/jwt";
 
 test.use({ httpCredentials: undefined, trace: "off", screenshot: "off", video: "off" });
 
@@ -128,6 +129,67 @@ test("another Keycloak user cannot access protected pages, APIs, or files", asyn
     `/api/conversations/${conversationId}/messages/${messageId}/attachment`,
   ];
   for (const path of privateFiles) {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(401);
+  }
+});
+
+test("a valid Auth.js token for a non-owner cannot access protected pages, APIs, or files", async ({ page }) => {
+  test.skip(process.env.AUTH_ENFORCE_OWNER !== "true", "owner enforcement is required");
+
+  const cookieName = "authjs.session-token";
+  const token = await encode({
+    token: {
+      sub: "isolated-e2e-non-owner",
+      name: "Synthetic Non-owner",
+      email: "non-owner@example.invalid",
+    },
+    secret: "isolated-e2e-auth-secret",
+    salt: cookieName,
+    maxAge: 8 * 60 * 60,
+  });
+
+  const attachNonOwnerToken = async () => {
+    await page.context().addCookies([{
+      name: cookieName,
+      value: token,
+      url: "http://localhost:3199",
+      httpOnly: true,
+      sameSite: "Lax",
+    }]);
+  };
+
+  await attachNonOwnerToken();
+  expect((await page.context().cookies("http://localhost:3199"))
+    .some((cookie) => cookie.name === cookieName && cookie.value === token)).toBeTruthy();
+  const sessionResponse = await page.request.get("/api/auth/session");
+  expect(sessionResponse.status()).toBe(200);
+  expect(await sessionResponse.json()).toBeNull();
+  expect(sessionResponse.headers()["set-cookie"] ?? "").toContain(`${cookieName}=`);
+
+  for (const pathname of ["/workbench", "/workbench/chat", "/workbench/ocr", "/workbench/stt"]) {
+    await attachNonOwnerToken();
+    await page.goto(pathname);
+    await expect(page).toHaveURL(/\/api\/auth\/signin/);
+  }
+
+  const jobId = "b219dc48-0529-4939-8dbe-a0dc89e566e0";
+  const conversationId = "3bba00a2-0a36-4317-a4ca-93bdbd380c1e";
+  const messageId = "ed5e4a8d-ca64-49bb-9c77-42bdb9910ee0";
+  const protectedReads = [
+    "/api/jobs?service=ocr",
+    `/api/jobs/${jobId}`,
+    "/api/conversations",
+    `/api/conversations/${conversationId}`,
+    "/api/demo/history",
+    `/api/jobs/${jobId}/ocr`,
+    `/api/jobs/${jobId}/transcript`,
+    `/api/jobs/${jobId}/ocr/1`,
+    `/api/jobs/${jobId}/audio`,
+    `/api/conversations/${conversationId}/messages/${messageId}/attachment`,
+  ];
+  for (const path of protectedReads) {
+    await attachNonOwnerToken();
     const response = await page.request.get(path);
     expect(response.status(), path).toBe(401);
   }

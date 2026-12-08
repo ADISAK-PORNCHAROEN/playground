@@ -10,10 +10,16 @@
 - `npx tsc --noEmit`: passed.
 - `npm run lint`: passed with the existing `@next/next/no-img-element` warning in `src/features/workbench/ocr-review.tsx`.
 - `npm run test:e2e` without the owner-approved identity variables in this checkout: 12 passed, 0 failed, 20 skipped. The Keycloak and service journeys were skipped in that broad run; the secure Keycloak flow was run separately below.
-- `node tests/support/run-auth-e2e.mjs --secure` with only the two Keycloak admin variables loaded from the owner-authorized STT worktree `.env.local`: 7 passed. The run verified owner sign-in/session creation, sign-out/session clearing, a positive owner API control, and 40 owner-session CSRF attempts across ten mutation routes using missing source, foreign Origin, foreign Referer, and foreign Origin plus trusted Referer. It also verified intruder denial across four protected workbench pages, seven protected API reads, and three private-file reads. The isolated Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
+- `node tests/support/run-auth-e2e.mjs --secure` with only the two Keycloak admin variables loaded from the owner-authorized STT worktree `.env.local`: 7 passed at the time of this run. It verified owner sign-in/session creation, sign-out/session clearing, a positive owner API control, and 40 owner-session CSRF attempts across ten mutation routes using missing source, foreign Origin, foreign Referer, and foreign Origin plus trusted Referer. The intruder's Keycloak login was denied; its following page, API and file requests were therefore anonymous and are not evidence of an authenticated non-owner session. The isolated Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
 - `npm run build` with `AUTH_ENFORCE_OWNER=true` and `NEXT_PUBLIC_WORKBENCH_DURABLE=1`: passed.
 - `npm audit --omit=dev`: 0 production dependency vulnerabilities.
 - This checkout has no root `.env.local`; the approved fixture was read directly from the STT worktree and was not copied or changed. The auth-only run injected only the Keycloak admin username and password into its process and created then removed one uniquely named isolated realm. It did not read the database or object-store variables or perform database, OCR, or MinIO operations.
+
+## 2026-12-09 review follow-up
+
+- The owner-only Keycloak `signIn` and JWT callbacks reject non-owner identities before Auth.js can issue a session, so a provider-authenticated non-owner session is not reachable by design. The earlier denied-login test remains separate and is not described as authenticated coverage.
+- Added a browser integration case that creates a cryptographically valid Auth.js-encrypted session token using the synthetic E2E secret, sets a non-owner subject, and reattaches the token before each boundary request. Auth.js returns a null session; four protected workbench pages redirect to sign-in; seven API reads and three private-file reads return 401. This proves that a validly encrypted non-owner token cannot pass the application's callbacks and authorization checks; it is not a Keycloak-issued non-owner session.
+- `node tests/support/run-auth-e2e.mjs --secure`: 8 passed, including the isolated owner login/logout, owner CSRF matrix, denied Keycloak intruder flow, and synthetic non-owner-token coverage. The unique Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
 
 ## Earlier verification (2026-11-30, Asia/Bangkok)
 
