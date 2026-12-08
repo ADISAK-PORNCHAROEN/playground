@@ -65,6 +65,7 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     assert.equal(retryingWork?.status, "queued");
     assert.equal(retryingWork?.latestAttempt?.state, "queued");
     assert.deepEqual(retryingWork?.result, previousResult);
+    assert.equal((await repository.requestDelete({ workId: ocrRetryWorkId, ownerId }))?.status, "deleting");
 
     const sttWorkId = randomUUID() as WorkId;
     await repository.enqueueWork({ workId: sttWorkId, attemptId: randomUUID() as AttemptId, ownerId, service: "stt", displayName: "speech.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "d".repeat(64), sourceSize: 8, contentType: "audio/wav" });

@@ -27,8 +27,10 @@ test("owner can sign out and the session is cleared", async ({ page }) => {
   await page.waitForURL("http://localhost:3199/**");
   await page.goto("/workbench");
   await page.addStyleTag({ content: "nextjs-portal { pointer-events: none !important; }" });
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await page.waitForURL("http://localhost:3199/");
+  const openSidebar = page.getByRole("button", { name: "Open sidebar" });
+  if (await openSidebar.isVisible()) await openSidebar.click();
+  await page.getByRole("button", { name: "Sign out" }).click({ timeout: 10_000 });
+  await page.waitForURL("http://localhost:3199/", { timeout: 15_000 });
   const session = await (await page.request.get("/api/auth/session")).json();
   expect(session).toBeNull();
   await page.goto("/workbench");
