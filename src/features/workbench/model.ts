@@ -56,6 +56,22 @@ export type WorkbenchHistoryItem = {
   createdAt: string;
 };
 
+export type WorkbenchHistoryFilter = {
+  query: string;
+  status: string | "all";
+};
+
+export function filterWorkbenchHistory(
+  history: WorkbenchHistoryItem[],
+  filter: WorkbenchHistoryFilter,
+): WorkbenchHistoryItem[] {
+  const query = filter.query.trim().toLocaleLowerCase();
+  return history.filter((item) =>
+    (!query || item.title.toLocaleLowerCase().includes(query)) &&
+    (filter.status === "all" || item.status === filter.status),
+  );
+}
+
 export type WorkbenchTask = {
   id: string;
   jobId: string | null;
@@ -65,6 +81,12 @@ export type WorkbenchTask = {
   result: string | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export type DuplicateUpload = {
+  service: TaskService;
+  file: File;
+  existing: WorkbenchTask;
 };
 
 export type ActiveWorkbenchItem =
@@ -86,7 +108,7 @@ export type ActiveWorkbenchItem =
 
 export type WorkbenchOperation =
   | { kind: "submit-chat"; message: string; file: File | null }
-  | { kind: "submit-task"; service: TaskService; file: File }
+  | { kind: "submit-task"; service: TaskService; file: File; allowDuplicate?: boolean }
   | { kind: "refresh-status"; service: TaskService; jobId: string }
   | { kind: "load-result"; service: TaskService; jobId: string }
   | { kind: "retry-task"; service: TaskService; jobId: string }

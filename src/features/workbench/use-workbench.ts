@@ -4,6 +4,7 @@ import { englishWorkbenchMessages, type WorkbenchMessages } from "./messages";
 import {
   historyItemToActive,
   type ActiveWorkbenchItem,
+  type DuplicateUpload,
   type WorkbenchChatAttachment,
   type WorkbenchClient,
   type WorkbenchHistoryItem,
@@ -13,7 +14,7 @@ import {
 
 function errorMessage(error: unknown, messages: WorkbenchMessages): string {
   if (error instanceof WorkbenchClientError) {
-    switch (error.failure) {
+    switch (error.failure.kind) {
       case "unexpected-response":
         return messages.errors.unexpectedResponse;
       case "service-failed":
@@ -22,6 +23,8 @@ function errorMessage(error: unknown, messages: WorkbenchMessages): string {
         return messages.errors.submissionUnknown;
       case "message-too-large":
         return messages.errors.messageTooLarge;
+      case "duplicate-upload":
+        return messages.task.duplicateFoundDescription;
       default: {
         const exhaustive: never = error.failure;
         return exhaustive;
@@ -55,6 +58,7 @@ export function useWorkbench(
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
+  const [duplicateUpload, setDuplicateUpload] = useState<DuplicateUpload | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [fileInputKey, setFileInputKey] = useState(0);
   const messagesRef = useRef(messages);
@@ -98,6 +102,7 @@ export function useWorkbench(
     setMessage("");
     setActiveItem(null);
     setError("");
+    setDuplicateUpload(null);
     setFileInputKey((key) => key + 1);
     setSidebarOpen(false);
     pendingChatMessage.current = null;
@@ -370,10 +375,17 @@ export function useWorkbench(
         });
         if (client.taskBackend === "jobs") await loadHistory();
       } catch (requestError) {
-        setError(errorMessage(requestError, messagesRef.current));
         if (
           requestError instanceof WorkbenchClientError &&
-          requestError.failure === "submission-unknown"
+          requestError.failure.kind === "duplicate-upload"
+        ) {
+          setDuplicateUpload({ service: taskService, file: uploadedFile, existing: requestError.failure.work });
+        } else {
+          setError(errorMessage(requestError, messagesRef.current));
+        }
+        if (
+          requestError instanceof WorkbenchClientError &&
+          requestError.failure.kind === "submission-unknown"
         ) {
           const unknownTask: ActiveWorkbenchItem = {
             kind: "task",
@@ -398,7 +410,11 @@ export function useWorkbench(
     async (kind: "refresh-status" | "load-result" | "retry-task" | "delete-task") => {
       if (activeItem?.kind !== "task" || !activeItem.jobId) return;
 
-      if (kind === "retry-task" && activeItem.status !== "failed") return;
+      if (
+        kind === "retry-task" &&
+        activeItem.status !== "failed" &&
+        !(activeItem.service === "ocr" && activeItem.status === "partially-completed")
+      ) return;
 
       setError("");
       setBusy(true);
@@ -437,6 +453,48 @@ export function useWorkbench(
     },
     [activeItem, activeTask, client, loadHistory, messages, saveHistory],
   );
+
+  const resolveDuplicateUpload = useCallback(async (choice: "open-existing" | "create-new" | "cancel") => {
+    const pending = duplicateUpload;
+    if (!pending) return;
+    setDuplicateUpload(null);
+    setError("");
+
+    if (choice === "cancel") return;
+    if (choice === "open-existing") {
+      setActiveItem(activeTask(pending.existing));
+      setFile(null);
+      setFileInputKey((key) => key + 1);
+      setSidebarOpen(false);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const response = await client.run({
+        kind: "submit-task",
+        service: pending.service,
+        file: pending.file,
+        allowDuplicate: true,
+      });
+      if (response.kind !== "task-work") throw new Error(messagesRef.current.errors.unexpectedResponse);
+      setActiveItem(activeTask(response.work));
+      await saveHistory({
+        id: response.work.id,
+        service: response.work.service,
+        title: response.work.title,
+        upstreamId: response.work.jobId,
+        status: response.work.status,
+        result: response.work.result || null,
+        prompt: null,
+      });
+      if (client.taskBackend === "jobs") await loadHistory();
+    } catch (requestError) {
+      setError(errorMessage(requestError, messagesRef.current));
+    } finally {
+      setBusy(false);
+    }
+  }, [activeTask, client, duplicateUpload, loadHistory, saveHistory]);
 
   const refreshRecentTasks = useCallback(() => {
     void loadHistory();
@@ -478,11 +536,13 @@ export function useWorkbench(
     busy,
     error,
     historyError,
+    duplicateUpload,
     sidebarOpen,
     setSidebarOpen,
     fileInputKey,
     submit,
     runTaskAction,
+    resolveDuplicateUpload,
     refreshRecentTasks,
     deleteConversation,
     openHistory,

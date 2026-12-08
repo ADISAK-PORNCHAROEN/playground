@@ -20,14 +20,17 @@ import {
 } from "./model";
 
 export type WorkbenchClientFailure =
-  | "unexpected-response"
-  | "service-failed"
-  | "submission-unknown"
-  | "message-too-large";
+  | { kind: "unexpected-response" | "service-failed" | "submission-unknown" | "message-too-large" }
+  | { kind: "duplicate-upload"; work: WorkbenchTask };
+
+type WorkbenchClientFailureKind = Exclude<WorkbenchClientFailure, { kind: "duplicate-upload" }> ["kind"];
 
 export class WorkbenchClientError extends Error {
-  constructor(readonly failure: WorkbenchClientFailure) {
-    super(failure);
+  readonly failure: WorkbenchClientFailure;
+
+  constructor(failure: WorkbenchClientFailureKind | Extract<WorkbenchClientFailure, { kind: "duplicate-upload" }>) {
+    super(typeof failure === "string" ? failure : failure.kind);
+    this.failure = typeof failure === "string" ? { kind: failure } : failure;
     this.name = "WorkbenchClientError";
   }
 }
@@ -157,6 +160,7 @@ async function jobsRun(operation: Exclude<WorkbenchOperation, { kind: "submit-ch
     const form = new FormData();
     form.set("service", operation.service);
     form.set("file", operation.file);
+    if (operation.allowDuplicate) form.set("allowDuplicate", "true");
 
     let response: Response;
     try {
@@ -167,6 +171,15 @@ async function jobsRun(operation: Exclude<WorkbenchOperation, { kind: "submit-ch
 
     if (!response.ok) {
       const data = await readResponse(response);
+      if (response.status === 409 && data.error === "duplicate-upload") {
+        let duplicate: WorkbenchTask;
+        try {
+          duplicate = parseWorkbenchTask(data.duplicate, operation.service);
+        } catch {
+          throw new WorkbenchClientError("unexpected-response");
+        }
+        throw new WorkbenchClientError({ kind: "duplicate-upload", work: duplicate });
+      }
       throw errorFrom(data);
     }
 

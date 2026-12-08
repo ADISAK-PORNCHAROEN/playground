@@ -42,6 +42,7 @@ export type OwnedWork = {
   createdAt: Date;
   updatedAt: Date;
   latestAttempt: OwnedAttempt | null;
+  result: unknown | null;
 };
 
 export type CleanupStatus = "not-requested" | "pending" | "confirmed" | "unsupported" | "unknown" | "failed";
@@ -79,6 +80,7 @@ export interface JobRepository {
   abandonUpload(stage: UploadStage): Promise<boolean>;
   enqueueWork(input: EnqueueWorkInput): Promise<void>;
   retryWork(input: { workId: WorkId; attemptId: AttemptId; ownerId: OwnerId }): Promise<boolean>;
+  findDuplicateWork(input: { ownerId: OwnerId; service: JobService; sourceSha256: string }): Promise<OwnedWork | null>;
   getOwnedWork(input: { workId: WorkId; ownerId: OwnerId }): Promise<OwnedWork | null>;
   listOwnedWorks(input: { ownerId: OwnerId; service: JobService; limit?: number }): Promise<OwnedWork[]>;
   requestDelete(input: { workId: WorkId; ownerId: OwnerId }): Promise<DeleteReceipt | null>;

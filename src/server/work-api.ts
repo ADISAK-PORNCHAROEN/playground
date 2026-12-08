@@ -17,7 +17,7 @@ export async function ownerId(): Promise<OwnerId> {
 }
 
 export function publicWork(work: OwnedWork) {
-  let result = work.latestAttempt?.result ?? null;
+  let result = work.result;
   if (work.service === "ocr" && result && typeof result === "object" && "pages" in result && Array.isArray(result.pages)) {
     result = {
       ...result,

@@ -100,7 +100,7 @@ function ownedWork(row: SqlRow): OwnedWork {
     expiresAt: maybeDate(row.upstream_expires_at, "upstream_expires_at"),
     retryCount: integer(row.retry_count, "retry_count"),
     failureCode: typeof row.failure_code === "string" ? row.failure_code : null,
-    result: row.result ?? null,
+    result: row.attempt_result ?? null,
     updatedAt: date(row.attempt_updated_at, "attempt_updated_at"),
   };
   const workStatus = row.status;
@@ -117,6 +117,7 @@ function ownedWork(row: SqlRow): OwnedWork {
     createdAt: date(row.created_at, "created_at"),
     updatedAt: date(row.updated_at, "updated_at"),
     latestAttempt,
+    result: row.work_result ?? null,
   };
 }
 
@@ -255,17 +256,20 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
     async retryWork({ workId, attemptId, ownerId }) {
       return transaction(pool, async (client) => {
         const work = await client.query<SqlRow>(
-          `SELECT id, status FROM ${s}.works WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL FOR UPDATE`,
+          `SELECT id, status, service FROM ${s}.works WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL FOR UPDATE`,
           [workId, ownerId],
         );
         if (!work.rowCount) return false;
-        if (work.rows[0].status !== "failed") return false;
+        const workService = service(work.rows[0].service);
+        const canRetryPartialOcr = workService === "ocr" && work.rows[0].status === "partially-completed";
+        if (work.rows[0].status !== "failed" && !canRetryPartialOcr) return false;
         const previous = await client.query<SqlRow>(
           `SELECT attempt_no, state, failure_code, lease_expires_at FROM ${s}.work_attempts WHERE work_id = $1 ORDER BY attempt_no DESC LIMIT 1`,
           [workId],
         );
         const last = previous.rows[0];
-        if (!last || last.state !== "failed" || !["provider-failed", "provider-rejected", "upstream-expired", "capture-unavailable", "provider-unavailable-before-submit"].includes(String(last.failure_code)) || (last.lease_expires_at instanceof Date && last.lease_expires_at > new Date())) return false;
+        const retryableFailure = last?.state === "failed" && ["provider-failed", "provider-rejected", "upstream-expired", "capture-unavailable", "provider-unavailable-before-submit"].includes(String(last.failure_code));
+        if (!last || (!retryableFailure && !(canRetryPartialOcr && last.state === "partially-completed")) || (last.lease_expires_at instanceof Date && last.lease_expires_at > new Date())) return false;
         const attemptNo = integer(last.attempt_no, "attempt_no") + 1;
         await client.query(
           `INSERT INTO ${s}.work_attempts (id, work_id, attempt_no, state) VALUES ($1, $2, $3, 'queued')`,
@@ -287,8 +291,33 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
            SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.result, a.updated_at
            FROM ${s}.work_attempts a WHERE a.work_id = w.id ORDER BY a.attempt_no DESC LIMIT 1
          ) a ON true
+         LEFT JOIN LATERAL (
+           SELECT a.result FROM ${s}.work_attempts a
+           WHERE a.work_id = w.id AND a.result IS NOT NULL ORDER BY a.attempt_no DESC LIMIT 1
+         ) retained ON true
          WHERE w.id = $1 AND w.owner_id = $2 AND w.deleted_at IS NULL AND w.status <> 'staging'`,
         [workId, ownerId],
+      );
+      return result.rows[0] ? ownedWork(result.rows[0]) : null;
+    },
+
+    async findDuplicateWork({ ownerId, service: jobService, sourceSha256 }) {
+      if (!/^[a-f0-9]{64}$/.test(sourceSha256)) throw new Error("Invalid upload fingerprint");
+      const result = await pool.query<SqlRow>(
+        `SELECT ${ownedWorkColumns}
+         FROM ${s}.works w
+         LEFT JOIN LATERAL (
+           SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.result, a.updated_at
+           FROM ${s}.work_attempts a WHERE a.work_id = w.id ORDER BY a.attempt_no DESC LIMIT 1
+         ) a ON true
+         LEFT JOIN LATERAL (
+           SELECT a.result FROM ${s}.work_attempts a
+           WHERE a.work_id = w.id AND a.result IS NOT NULL ORDER BY a.attempt_no DESC LIMIT 1
+         ) retained ON true
+         WHERE w.owner_id = $1 AND w.service = $2 AND w.source_sha256 = $3
+           AND w.deleted_at IS NULL AND w.status <> 'staging'
+         ORDER BY w.created_at DESC LIMIT 1`,
+        [ownerId, jobService, sourceSha256],
       );
       return result.rows[0] ? ownedWork(result.rows[0]) : null;
     },
@@ -302,6 +331,10 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
            SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.result, a.updated_at
            FROM ${s}.work_attempts a WHERE a.work_id = w.id ORDER BY a.attempt_no DESC LIMIT 1
          ) a ON true
+         LEFT JOIN LATERAL (
+           SELECT a.result FROM ${s}.work_attempts a
+           WHERE a.work_id = w.id AND a.result IS NOT NULL ORDER BY a.attempt_no DESC LIMIT 1
+         ) retained ON true
          WHERE w.owner_id = $1 AND w.service = $2 AND w.deleted_at IS NULL AND w.status <> 'staging'
          ORDER BY w.created_at DESC LIMIT $3`,
         [ownerId, jobService, safeLimit],
@@ -764,4 +797,4 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
 
 const ownedWorkColumns = `w.id, w.service, w.display_name, w.status, w.source_size, w.content_type, w.created_at, w.updated_at,
   a.id AS attempt_id, a.attempt_no, a.state AS attempt_state, a.upstream_id, a.upstream_expires_at,
-  a.retry_count, a.failure_code, a.result, a.updated_at AS attempt_updated_at`;
+  a.retry_count, a.failure_code, a.result AS attempt_result, retained.result AS work_result, a.updated_at AS attempt_updated_at`;

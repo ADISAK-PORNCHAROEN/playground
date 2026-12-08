@@ -53,6 +53,8 @@ export async function POST(request: Request) {
     const service = form.get("service");
     const file = form.get("file");
     if ((service !== "ocr" && service !== "stt") || !(file instanceof File) || file.size === 0) return Response.json({ error: "Choose a valid file and service." }, { status: 400 });
+    const allowDuplicate = form.get("allowDuplicate");
+    if (allowDuplicate !== null && allowDuplicate !== "true") return Response.json({ error: "Invalid duplicate upload choice." }, { status: 400 });
     const maximum = service === "ocr" ? 20 * 1024 * 1024 : MAX_STT_UPLOAD_BYTES;
     if (file.size > maximum) return Response.json({ error: "File is too large." }, { status: 413 });
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -74,7 +76,14 @@ export async function POST(request: Request) {
     const workId = randomUUID() as WorkId;
     const key = `works/${workId}/original` as ObjectKey;
     const displayName = file.name.replace(/[\\/\u0000-\u001f\u007f]/g, "_").trim().slice(0, 200) || "upload";
-    stage = await jobs.beginUpload({ workId, ownerId: owner, service, displayName, originalObjectKey: key, sourceSha256: createHash("sha256").update(bytes).digest("hex"), sourceSize: file.size, contentType });
+    const sourceSha256 = createHash("sha256").update(bytes).digest("hex");
+    if (allowDuplicate !== "true") {
+      const duplicate = await jobs.findDuplicateWork({ ownerId: owner, service, sourceSha256 });
+      if (duplicate) {
+        return Response.json({ error: "duplicate-upload", duplicate: publicWork(duplicate) }, { status: 409, headers: { "Cache-Control": "no-store" } });
+      }
+    }
+    stage = await jobs.beginUpload({ workId, ownerId: owner, service, displayName, originalObjectKey: key, sourceSha256, sourceSize: file.size, contentType });
     const store = createMinioStore();
     if (!await jobs.publishOriginalObject(stage, () => store.put(key, bytes, contentType, { signal: AbortSignal.timeout(60000) }))) throw new Error("Upload lease expired");
     if (!await jobs.completeUpload(stage, newAttemptId())) throw new Error("Upload lease expired");
