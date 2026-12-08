@@ -1,5 +1,20 @@
 # Bounded security review
 
+## 2026-12-09 follow-up for issue #2 and auth section of #17
+
+Target: changes from baseline `f40743ca1ad5fea3dd7b0ba70c48569d83772d50` in `src/server/origin.ts`, `tests/auth/origin.test.ts`, `tests/e2e/jobs-access.spec.ts`, `tests/e2e/keycloak.spec.ts`, `tests/support/run-auth-e2e.mjs`, `playwright.config.ts`, `.env.example`, `.env.production.example`, `docs/TESTING.md`, `docs/SERVER-DEPLOYMENT.md`, `docs/TEST-RESULTS.md`, `docs/SECURITY-REVIEW.md`, `.audit/issue-2-authentication-plan.md`, and `.audit/issue-2-authentication.tsv`.
+
+Method: bounded manual review of mutation call sites and owner checks, focused unit and browser checks, plus production dependency audit. The Codex Security diff scanner was not run because this task was assigned to one worker with no helper workers. The root `.env.local` was absent, so owner login/logout and intruder tests could not be run in a live isolated Keycloak realm.
+
+| Source | Application and evidence | Outcome |
+| --- | --- | --- |
+| [OWASP Top 10:2025 A01](https://top10.org/2025/0x00_2025-Introduction/) | Keycloak subject allowlist, owner-scoped API access and protected file routes. Anonymous route checks returned 401; real owner/intruder E2E is unavailable in this run. | Partially verified. |
+| [ASVS 5.0.0 V3.5.1](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x12-V3-Web-Frontend-Security.md) | Mutations compare Origin, or Referer when Origin is absent, to the configured public origin. Unit and browser tests reject missing and foreign sources. | Verified for the tested route and shared guard. |
+| [WSTG v4.2 SESS-05](https://github.com/OWASP/wstg/blob/master/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery.md) | Missing and foreign source headers are rejected on the job mutation route; existing routes share the same guard. Tests use an unauthenticated HTTP client, not a cross-site browser holding a live session cookie. | Partially verified. |
+| [WSTG v4.2 ATHZ-02](https://github.com/OWASP/wstg/blob/master/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema.md) | Anonymous reads of job, conversation, OCR page, audio, transcript and attachment routes returned 401. Owner-vs-intruder login and session authorization require the unavailable Keycloak fixture. | Partially verified. |
+
+The reviewed mutation handlers check the shared source-origin boundary before doing work. Protected read handlers call `ownerId()` before querying data or streaming files. No confirmed authorization bypass was found in this bounded diff review. This is not a penetration test, and the live owner/non-owner test remains required before merge.
+
 Review date: 2026-11-30 (Asia/Bangkok)
 Target: current working tree plus uncommitted Chat attachment persistence/preview and existing OCR/STT changes
 Method: bounded manual changed-boundary review plus the listed checks. The Codex Security diff scan was attempted but its host could not resolve this Windows worktree; `git rev-parse` confirmed a non-bare worktree and HEAD locally. No full-repository audit or penetration test was performed.

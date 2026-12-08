@@ -44,4 +44,6 @@ test("another Keycloak user cannot access owner jobs", async ({ page }) => {
   await page.locator("#kc-login").click();
   await page.waitForURL(/\/api\/auth\/error/);
   expect((await page.request.get("/api/jobs?service=ocr")).status()).toBe(401);
+  await page.goto("/workbench");
+  await expect(page).toHaveURL(/\/api\/auth\/signin/);
 });

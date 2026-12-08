@@ -1,5 +1,19 @@
 # Verification results
 
+## 2026-12-09 authentication follow-up
+
+- Tested the issue #2 / auth #17 patch from baseline `f40743ca1ad5fea3dd7b0ba70c48569d83772d50`.
+- `node --import tsx --test tests/auth/origin.test.ts`: 2 passed, including missing and `null` Origin, trusted Referer fallback and foreign-origin rejection. The new regression failed against the baseline before the guard change.
+- `npx playwright test tests/e2e/jobs-access.spec.ts --project=desktop`: 2 passed. Anonymous job, conversation history, OCR page, audio, transcript and attachment reads returned 401; missing and foreign Origin mutation attempts returned 403. The demo API assertions run separately when owner enforcement is enabled.
+- `$env:AUTH_ENFORCE_OWNER='true'; npx playwright test tests/e2e/jobs-access.spec.ts --project=desktop`: 3 passed. The same anonymous routes and demo APIs returned 401, and missing or foreign source headers returned 403. This run used the synthetic local Auth.js configuration with no Keycloak session.
+- `npm run test:unit`: 46 passed, 0 failed, 4 opt-in integration tests skipped.
+- `npx tsc --noEmit`: passed.
+- `npm run lint`: passed with the existing `@next/next/no-img-element` warning in `src/features/workbench/ocr-review.tsx`.
+- `npm run test:e2e`: 12 passed, 0 failed, 18 skipped. Keycloak login/logout, intruder, jobs, worker, STT and Chat journeys were skipped because no test identity configuration was present; the live Keycloak fixture was not run.
+- `npm run build` with `AUTH_ENFORCE_OWNER=true` and `NEXT_PUBLIC_WORKBENCH_DURABLE=1`: passed.
+- `npm audit --omit=dev`: 0 production dependency vulnerabilities.
+- The root `.env.local` and Keycloak admin/auth variables were absent in this checkout. No live owner login/logout, real non-owner login, Keycloak realm creation, or realm cleanup was exercised. The offline E2E used only a synthetic identifier and attempted no database or object-store writes.
+
 Run date: 2026-11-30 (Asia/Bangkok)
 
 ## Passed
