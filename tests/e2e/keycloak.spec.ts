@@ -35,7 +35,59 @@ test("owner can sign out and the session is cleared", async ({ page }) => {
   await expect(page).toHaveURL(/\/api\/auth\/signin/);
 });
 
-test("another Keycloak user cannot access owner jobs", async ({ page }) => {
+test("authenticated owner rejects mutations without a trusted source", async ({ page }) => {
+  test.setTimeout(90_000);
+  test.skip(!process.env.TEST_OWNER_USERNAME || !process.env.TEST_OWNER_PASSWORD || !process.env.AUTH_KEYCLOAK_OWNER_SUBJECT, "isolated Keycloak fixture required");
+  await page.goto("/api/auth/signin");
+  await page.getByRole("button", { name: /keycloak/i }).click();
+  await page.locator("#username").fill(process.env.TEST_OWNER_USERNAME ?? "");
+  await page.locator("#password").fill(process.env.TEST_OWNER_PASSWORD ?? "");
+  await page.locator("#kc-login").click();
+  await page.waitForURL("http://localhost:3199/**");
+
+  const sessionResponse = await page.request.get("/api/auth/session");
+  expect(sessionResponse.status()).toBe(200);
+  const session = await sessionResponse.json() as { user?: { id?: unknown } } | null;
+  expect(session?.user?.id).toBe(process.env.AUTH_KEYCLOAK_OWNER_SUBJECT);
+  const ownerControl = await page.request.get("/api/jobs?service=invalid");
+  expect(ownerControl.status()).toBe(400);
+
+  const jobId = "b219dc48-0529-4939-8dbe-a0dc89e566e0";
+  const conversationId = "3bba00a2-0a36-4317-a4ca-93bdbd380c1e";
+  const mutations = [
+    { method: "POST", path: "/api/jobs" },
+    { method: "DELETE", path: `/api/jobs/${jobId}` },
+    { method: "POST", path: `/api/jobs/${jobId}/retry` },
+    { method: "PUT", path: `/api/jobs/${jobId}/ocr` },
+    { method: "PUT", path: `/api/jobs/${jobId}/transcript` },
+    { method: "POST", path: "/api/conversations" },
+    { method: "DELETE", path: `/api/conversations/${conversationId}` },
+    { method: "POST", path: `/api/conversations/${conversationId}/messages` },
+    { method: "POST", path: "/api/demo" },
+    { method: "POST", path: "/api/demo/history" },
+  ] as const;
+  const untrustedSources = [
+    { label: "missing source", headers: {} },
+    { label: "foreign Origin", headers: { Origin: "https://evil.example" } },
+    { label: "foreign Referer", headers: { Referer: "https://evil.example/attack" } },
+    {
+      label: "foreign Origin with trusted Referer",
+      headers: { Origin: "https://evil.example", Referer: "http://localhost:3199/workbench" },
+    },
+  ] as const;
+
+  for (const mutation of mutations) {
+    for (const source of untrustedSources) {
+      const response = await page.request.fetch(mutation.path, {
+        method: mutation.method,
+        headers: source.headers,
+      });
+      expect(response.status(), `${mutation.method} ${mutation.path} with ${source.label}`).toBe(403);
+    }
+  }
+});
+
+test("another Keycloak user cannot access protected pages, APIs, or files", async ({ page }) => {
   test.skip(!process.env.TEST_INTRUDER_USERNAME || !process.env.TEST_OWNER_PASSWORD, "isolated Keycloak fixture required");
   await page.goto("/api/auth/signin");
   await page.getByRole("button", { name: /keycloak/i }).click();
@@ -43,7 +95,40 @@ test("another Keycloak user cannot access owner jobs", async ({ page }) => {
   await page.locator("#password").fill(process.env.TEST_OWNER_PASSWORD ?? "");
   await page.locator("#kc-login").click();
   await page.waitForURL(/\/api\/auth\/error/);
-  expect((await page.request.get("/api/jobs?service=ocr")).status()).toBe(401);
-  await page.goto("/workbench");
-  await expect(page).toHaveURL(/\/api\/auth\/signin/);
+
+  const sessionResponse = await page.request.get("/api/auth/session");
+  expect(sessionResponse.status()).toBe(200);
+  expect(await sessionResponse.json()).toBeNull();
+
+  for (const pathname of ["/workbench", "/workbench/chat", "/workbench/ocr", "/workbench/stt"]) {
+    await page.goto(pathname);
+    await expect(page).toHaveURL(/\/api\/auth\/signin/);
+  }
+
+  const jobId = "b219dc48-0529-4939-8dbe-a0dc89e566e0";
+  const conversationId = "3bba00a2-0a36-4317-a4ca-93bdbd380c1e";
+  const messageId = "ed5e4a8d-ca64-49bb-9c77-42bdb9910ee0";
+  const apiReads = [
+    "/api/jobs?service=ocr",
+    `/api/jobs/${jobId}`,
+    "/api/conversations",
+    `/api/conversations/${conversationId}`,
+    "/api/demo/history",
+    `/api/jobs/${jobId}/ocr`,
+    `/api/jobs/${jobId}/transcript`,
+  ];
+  for (const path of apiReads) {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(401);
+  }
+
+  const privateFiles = [
+    `/api/jobs/${jobId}/ocr/1`,
+    `/api/jobs/${jobId}/audio`,
+    `/api/conversations/${conversationId}/messages/${messageId}/attachment`,
+  ];
+  for (const path of privateFiles) {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(401);
+  }
 });

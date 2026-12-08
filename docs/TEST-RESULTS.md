@@ -9,11 +9,13 @@
 - `npm run test:unit`: 46 passed, 0 failed, 4 opt-in integration tests skipped.
 - `npx tsc --noEmit`: passed.
 - `npm run lint`: passed with the existing `@next/next/no-img-element` warning in `src/features/workbench/ocr-review.tsx`.
-- `npm run test:e2e` without the owner-approved identity variables in this checkout: 12 passed, 0 failed, 18 skipped. The Keycloak, intruder and service journeys were skipped in that broad run; the secure Keycloak flow was run separately below.
-- `node tests/support/run-auth-e2e.mjs --secure` with only the two Keycloak admin variables loaded from the owner-authorized STT worktree `.env.local`: 6 passed. The run verified owner sign-in/session creation, sign-out/session clearing, intruder denial and redirect, anonymous private route denial, owner-enforced demo API denial and mutation source checks. The isolated Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
+- `npm run test:e2e` without the owner-approved identity variables in this checkout: 12 passed, 0 failed, 20 skipped. The Keycloak and service journeys were skipped in that broad run; the secure Keycloak flow was run separately below.
+- `node tests/support/run-auth-e2e.mjs --secure` with only the two Keycloak admin variables loaded from the owner-authorized STT worktree `.env.local`: 7 passed. The run verified owner sign-in/session creation, sign-out/session clearing, a positive owner API control, and 40 owner-session CSRF attempts across ten mutation routes using missing source, foreign Origin, foreign Referer, and foreign Origin plus trusted Referer. It also verified intruder denial across four protected workbench pages, seven protected API reads, and three private-file reads. The isolated Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
 - `npm run build` with `AUTH_ENFORCE_OWNER=true` and `NEXT_PUBLIC_WORKBENCH_DURABLE=1`: passed.
 - `npm audit --omit=dev`: 0 production dependency vulnerabilities.
 - This checkout has no root `.env.local`; the approved fixture was read directly from the STT worktree and was not copied or changed. The auth-only run injected only the Keycloak admin username and password into its process and created then removed one uniquely named isolated realm. It did not read the database or object-store variables or perform database, OCR, or MinIO operations.
+
+## Earlier verification (2026-11-30, Asia/Bangkok)
 
 Run date: 2026-11-30 (Asia/Bangkok)
 
