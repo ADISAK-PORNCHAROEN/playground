@@ -34,6 +34,8 @@ test("worker restarts recover expired leases without resubmitting uncertain work
     created = true;
     const migration = await readFile("migrations/0100_durable_jobs.sql", "utf8");
     await pool.query(migration.replace("CREATE SCHEMA IF NOT EXISTS app;", "").replaceAll("app.", `"${schema}".`));
+    const historyMigration = await readFile("migrations/0101_owned_job_history.sql", "utf8");
+    await pool.query(historyMigration.replaceAll("app.", `"${schema}".`));
     const repository = createPostgresJobRepository(pool, { schema });
     const ownerId = "worker-recovery-fixture" as OwnerId;
 

@@ -72,6 +72,8 @@ export async function createJobsFixtures() {
     await pool.query(`CREATE SCHEMA "${schema}"`); schemaCreated = true;
     const migration = await readFile("migrations/0100_durable_jobs.sql", "utf8");
     await pool.query(migration.replace("CREATE SCHEMA IF NOT EXISTS app;", "").replaceAll("app.", `"${schema}".`));
+    const historyMigration = await readFile("migrations/0101_owned_job_history.sql", "utf8");
+    await pool.query(historyMigration.replaceAll("app.", `"${schema}".`));
     for (const file of ["migrations/0001_demo_history.sql", "migrations/0002_demo_history_prompt.sql"]) {
       const sql = await readFile(file, "utf8");
       await pool.query(sql.replaceAll("app.", `"${schema}".`));

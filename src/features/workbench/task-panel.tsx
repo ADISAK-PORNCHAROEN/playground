@@ -1,10 +1,11 @@
 import { UiIcon } from "@/components/ui/icon";
 import { FileInput } from "@/components/ui/file-input";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { OcrReview } from "./ocr-review";
 import { SttReview } from "./stt-review";
 import { TaskProgress } from "./task-progress";
 import type { WorkbenchMessages } from "./messages";
-import type { ActiveWorkbenchItem, WorkbenchService } from "./model";
+import type { ActiveWorkbenchItem, WorkbenchService, WorkbenchTask } from "./model";
 import type { ChatPanelProps } from "./chat-panel";
 
 type TaskPanelProps = {
@@ -12,6 +13,7 @@ type TaskPanelProps = {
   service: Exclude<WorkbenchService, "chat">;
   taskBackend: "demo" | "jobs";
   activeItem: ActiveWorkbenchItem | null;
+  duplicateCandidate: WorkbenchTask | null;
   file: File | null;
   fileInputKey: number;
   busy: boolean;
@@ -23,6 +25,7 @@ type TaskPanelProps = {
     kind: "refresh-status" | "load-result" | "retry-task" | "delete-task",
   ) => void;
   onRefreshRecentTasks: () => void;
+  onResolveDuplicate: (choice: "open-existing" | "create-new" | "cancel") => void;
 };
 
 export function TaskPanel({
@@ -30,6 +33,7 @@ export function TaskPanel({
   service,
   taskBackend,
   activeItem,
+  duplicateCandidate,
   file,
   fileInputKey,
   busy,
@@ -39,13 +43,15 @@ export function TaskPanel({
   onFileChange,
   onRunTaskAction,
   onRefreshRecentTasks,
+  onResolveDuplicate,
 }: TaskPanelProps) {
   const currentTask = activeItem?.kind === "task" && activeItem.service === service ? activeItem : null;
   const copy = messages.tools[service];
   const result = currentTask?.result ?? "";
   const partial = currentTask?.status === "partially-completed";
   const showResultActions =
-    taskBackend === "demo" || currentTask?.status === "completed" || partial;
+    taskBackend === "demo" || currentTask?.status === "completed" || partial || Boolean(currentTask?.result);
+  const duplicate = duplicateCandidate?.service === service ? duplicateCandidate : null;
 
   return (
     <>
@@ -112,9 +118,9 @@ export function TaskPanel({
                         {messages.task.viewResult}
                       </button>
                     )}
-                    {taskBackend === "jobs" && currentTask.status === "failed" && (
+                    {taskBackend === "jobs" && currentTask.retryable && (currentTask.status === "failed" || (service === "ocr" && partial)) && (
                       <button type="button" onClick={() => onRunTaskAction("retry-task")} disabled={busy}>
-                        {messages.task.retryTask}
+                        {service === "ocr" && partial ? messages.task.retryPartialOcr : messages.task.retryTask}
                       </button>
                     )}
                     {taskBackend === "jobs" && (
@@ -171,6 +177,16 @@ export function TaskPanel({
         </section>
       </div>
       <p className="workspace-notice">{messages.task.historyNotice}</p>
+      {duplicate && <ConfirmDialog
+        title={messages.task.duplicateFoundTitle}
+        description={`${messages.task.duplicateFoundDescription} ${duplicate.title}`}
+        confirmLabel={messages.task.openExistingWork}
+        alternativeLabel={messages.task.createAnotherWork}
+        cancelLabel={messages.task.cancelDuplicateUpload}
+        onCancel={() => onResolveDuplicate("cancel")}
+        onAlternative={() => onResolveDuplicate("create-new")}
+        onConfirm={() => onResolveDuplicate("open-existing")}
+      />}
     </>
   );
 }
