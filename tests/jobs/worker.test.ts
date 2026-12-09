@@ -5,6 +5,7 @@ import type { ObjectStore } from "../../src/server/storage/minio";
 import type { AttemptId, ClaimedAttempt, ObjectKey, UpstreamId, WorkId, WorkerId } from "../../src/server/jobs/domain";
 import type { ClaimedDeletion, CleanupStatus } from "../../src/server/jobs/repository-types";
 import type { OcrIntegration, SttIntegration } from "../../src/server/integrations/jobs";
+import { UpstreamHttpError } from "../../src/server/integrations/http";
 import { createOcrIntegration } from "../../src/server/integrations/ocr";
 import { createSttIntegration } from "../../src/server/integrations/stt";
 import { createWorker } from "../../src/worker/runner";
@@ -30,12 +31,14 @@ function claimed(state: "queued" | "running" | "capturing"): ClaimedAttempt {
   return { ...base, state, upstreamId: "upstream-1" as UpstreamId, upstreamExpiresAt: new Date(Date.now() + 3_600_000) };
 }
 
-function makeObjectStore(options: { imageKey?: ObjectKey; deleteConfirmed?: boolean } = {}) {
+function makeObjectStore(options: { imageKey?: ObjectKey; sourceKey?: ObjectKey; sourceBytes?: Uint8Array; deleteConfirmed?: boolean } = {}) {
   const stored = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const puts: string[] = [];
+  const deletes: string[] = [];
+  if (options.sourceKey && options.sourceBytes) stored.set(options.sourceKey, { bytes: options.sourceBytes, contentType: "application/pdf" });
   const objects: ObjectStore = {
     async get(key) {
-      if (key !== options.imageKey) {
+      if (key !== options.imageKey && key !== options.sourceKey) {
         return { body: (async function* () { yield source; })(), contentType: "application/pdf", size: source.byteLength };
       }
       const value = stored.get(key);
@@ -51,9 +54,13 @@ function makeObjectStore(options: { imageKey?: ObjectKey; deleteConfirmed?: bool
       stored.set(key, { bytes, contentType });
       puts.push(key);
     },
-    async delete() { return { physicallyDeleted: options.deleteConfirmed ?? true }; },
+    async delete(key) {
+      deletes.push(key);
+      if (options.deleteConfirmed ?? true) stored.delete(key);
+      return { physicallyDeleted: options.deleteConfirmed ?? true };
+    },
   };
-  return { objects, stored, puts };
+  return { objects, stored, puts, deletes };
 }
 
 function makeOcr(overrides: Partial<OcrIntegration> = {}): OcrIntegration {
@@ -219,6 +226,75 @@ test("OCR capture stores attempt-scoped images and removes provider URLs from sa
   assert.equal(result.pages[0].imageObjectKey, imageKey);
   assert.equal("image_url" in result.pages[0], false);
   assert.equal(result.pages[1].imageObjectKey, null);
+});
+
+test("a worker persists completed OCR pages before the provider result expires", async () => {
+  const expiresAt = Date.now() + 10_000;
+  const runningClaim = { ...claimed("running"), upstreamExpiresAt: new Date(expiresAt) };
+  const captureClaim = { ...runningClaim, state: "capturing" } as ClaimedAttempt;
+  const imageKey = `works/${runningClaim.workId}/attempts/${runningClaim.attemptId}/ocr/pages/1/image` as ObjectKey;
+  const storage = makeObjectStore({ imageKey });
+  let state: "running" | "capturing" = "running";
+  let providerResultAvailable = true;
+  let completed: { state: string; result: unknown } | undefined;
+  const repository = {
+    async claimDeletion() { return null; },
+    async claimNext() { return state === "running" ? runningClaim : captureClaim; },
+    async renewAttemptLease() { return true; },
+    async markCapturing() { state = "capturing"; return true; },
+    async registerResultObject() { return true; },
+    async publishResultObject(_claim: ClaimedAttempt, key: ObjectKey, write: () => Promise<void>) { await write(); return storage.stored.has(key); },
+    async completeAttempt(_claim: ClaimedAttempt, finalState: string, result: unknown) { completed = { state: finalState, result }; return true; },
+  };
+  const ocr = makeOcr({
+    async status() {
+      return { status: "completed", expiresAt: new Date(expiresAt) };
+    },
+    async pages() {
+      assert.equal(providerResultAvailable, true);
+      assert.ok(Date.now() < expiresAt);
+      return { status: "completed", pages: [{ page_number: 1, status: "completed", original_text: "synthetic text", ocr_duration_ms: 10, image_url: "http://provider.invalid/page/1" }] };
+    },
+    async pageImage() {
+      assert.equal(providerResultAvailable, true);
+      assert.ok(Date.now() < expiresAt);
+      return { bytes: new Uint8Array([9, 8, 7]), contentType: "image/png" };
+    },
+  });
+  const worker = createWorker(dependencies(repository, storage.objects, ocr));
+
+  await worker.runOnce();
+  assert.equal(state, "capturing");
+  await worker.runOnce();
+  providerResultAvailable = false;
+  assert.equal(completed?.state, "completed");
+  const result = completed?.result as { pages: Array<Record<string, unknown>> };
+  assert.equal(result.pages[0]?.original_text, "synthetic text");
+  assert.equal(result.pages[0]?.imageObjectKey, imageKey);
+  assert.deepEqual(storage.stored.get(imageKey)?.bytes, new Uint8Array([9, 8, 7]));
+});
+
+test("an expired OCR job fails visibly while its source remains available", async () => {
+  const claim = claimed("running");
+  const storage = makeObjectStore({ sourceKey: claim.originalObjectKey, sourceBytes: source });
+  let failure: string | undefined;
+  const repository = {
+    async claimDeletion() { return null; },
+    async claimNext() { return claim; },
+    async renewAttemptLease() { return true; },
+    async markAttemptFailed(_claim: ClaimedAttempt, code: string) { failure = code; return true; },
+  };
+  const ocr = makeOcr({ async status() { throw new UpstreamHttpError(404); } });
+  const worker = createWorker(dependencies(repository, storage.objects, ocr));
+
+  await worker.runOnce();
+  assert.equal(failure, "upstream-expired");
+  const retained = await storage.objects.get(claim.originalObjectKey);
+  assert.ok(retained);
+  const retainedChunks: Uint8Array[] = [];
+  for await (const chunk of retained.body) retainedChunks.push(chunk);
+  assert.deepEqual(retainedChunks, [source]);
+  assert.deepEqual(storage.deletes, []);
 });
 
 test("a tombstone prevents a stale capture claim from publishing an image or result", async () => {
