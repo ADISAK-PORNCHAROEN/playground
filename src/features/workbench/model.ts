@@ -54,6 +54,7 @@ export type WorkbenchHistoryItem = {
   result: string | null;
   prompt: string | null;
   createdAt: string;
+  retryable?: boolean;
 };
 
 export type WorkbenchHistoryFilter = {
@@ -79,6 +80,7 @@ export type WorkbenchTask = {
   title: string;
   status: TaskStatus;
   result: string | null;
+  retryable: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -87,6 +89,16 @@ export type DuplicateUpload = {
   service: TaskService;
   file: File;
   existing: WorkbenchTask;
+};
+
+export type WorkbenchTaskHistoryFilter = {
+  query: string;
+  status: string;
+};
+
+export type WorkbenchTaskHistoryPage = {
+  items: WorkbenchHistoryItem[];
+  nextCursor: string | null;
 };
 
 export type ActiveWorkbenchItem =
@@ -104,6 +116,7 @@ export type ActiveWorkbenchItem =
       jobId: string | null;
       status: TaskStatus;
       result: string;
+      retryable: boolean;
     };
 
 export type WorkbenchOperation =
@@ -133,6 +146,12 @@ export type WorkbenchClient = {
   taskBackend?: "demo" | "jobs";
   chatBackend?: "demo" | "conversations";
   loadHistory: (signal?: AbortSignal) => Promise<WorkbenchHistoryItem[]>;
+  searchTaskHistory?: (
+    service: TaskService,
+    filter: WorkbenchTaskHistoryFilter,
+    cursor?: string,
+    signal?: AbortSignal,
+  ) => Promise<WorkbenchTaskHistoryPage>;
   saveHistory: (item: SaveHistoryInput) => Promise<void>;
   run: (operation: WorkbenchOperation) => Promise<WorkbenchOperationResult>;
   listConversations?: (signal?: AbortSignal) => Promise<WorkbenchConversation[]>;
@@ -220,6 +239,7 @@ export function parseWorkbenchTask(value: unknown, expectedService?: TaskService
     title: value.title,
     status: taskStatus(value.status),
     result: formatWorkbenchResult(value.result),
+    retryable: value.retryable === true,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   };
@@ -325,6 +345,7 @@ export function taskToHistoryItem(task: WorkbenchTask): WorkbenchHistoryItem {
     result: task.result,
     prompt: null,
     createdAt: task.createdAt,
+    retryable: task.retryable,
   };
 }
 
@@ -365,6 +386,7 @@ export function historyItemToActive(item: WorkbenchHistoryItem): ActiveWorkbench
     jobId: item.upstreamId,
     status: taskStatus(item.status),
     result: item.result ?? "",
+    retryable: item.retryable === true,
   };
 }
 

@@ -59,6 +59,8 @@ export function WorkbenchScreen({
         service={state.service}
         locale={locale}
         history={state.visibleHistory}
+        serverFiltered={client.searchTaskHistory !== undefined}
+        historyHasMore={state.historyHasMore}
         activeItem={state.activeItem}
         busy={state.busy}
         showSignOut={durableMode}
@@ -70,6 +72,8 @@ export function WorkbenchScreen({
           router.push(`/workbench/${service}`);
         }}
         onOpenHistory={state.openHistory}
+        onHistoryFilterChange={state.updateTaskHistoryFilter}
+        onLoadMoreHistory={state.loadMoreTaskHistory}
         onClose={() => state.setSidebarOpen(false)}
       />
       <section className="app-main">

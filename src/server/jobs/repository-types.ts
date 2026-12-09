@@ -13,6 +13,10 @@ export type EnqueueWorkInput = {
   contentType: string;
 };
 
+export type BeginUploadInput = Omit<EnqueueWorkInput, "attemptId"> & {
+  allowDuplicate?: boolean;
+};
+
 export type UploadStage = {
   workId: WorkId;
   ownerId: OwnerId;
@@ -43,7 +47,23 @@ export type OwnedWork = {
   updatedAt: Date;
   latestAttempt: OwnedAttempt | null;
   result: unknown | null;
+  retryable: boolean;
 };
+
+export type OwnedWorkCursor = {
+  createdAt: string;
+  workId: WorkId;
+};
+
+export type OwnedWorkPage = {
+  items: OwnedWork[];
+  nextCursor: string | null;
+};
+
+export type BeginUploadResult =
+  | { kind: "started"; stage: UploadStage }
+  | { kind: "duplicate"; work: OwnedWork }
+  | { kind: "upload-in-progress" };
 
 export type CleanupStatus = "not-requested" | "pending" | "confirmed" | "unsupported" | "unknown" | "failed";
 export type StorageCleanupStatus = "not-requested" | "pending" | "unconfirmed" | "confirmed";
@@ -74,15 +94,21 @@ export type ClaimedDeletion = {
 export type UpstreamCleanupStatus = Exclude<CleanupStatus, "not-requested">;
 
 export interface JobRepository {
-  beginUpload(input: Omit<EnqueueWorkInput, "attemptId">, leaseMs?: number): Promise<UploadStage>;
+  beginUpload(input: BeginUploadInput, leaseMs?: number): Promise<BeginUploadResult>;
   publishOriginalObject(stage: UploadStage, write: () => Promise<void>): Promise<boolean>;
   completeUpload(stage: UploadStage, attemptId: AttemptId): Promise<boolean>;
   abandonUpload(stage: UploadStage): Promise<boolean>;
   enqueueWork(input: EnqueueWorkInput): Promise<void>;
   retryWork(input: { workId: WorkId; attemptId: AttemptId; ownerId: OwnerId }): Promise<boolean>;
-  findDuplicateWork(input: { ownerId: OwnerId; service: JobService; sourceSha256: string }): Promise<OwnedWork | null>;
   getOwnedWork(input: { workId: WorkId; ownerId: OwnerId }): Promise<OwnedWork | null>;
-  listOwnedWorks(input: { ownerId: OwnerId; service: JobService; limit?: number }): Promise<OwnedWork[]>;
+  listOwnedWorks(input: {
+    ownerId: OwnerId;
+    service: JobService;
+    query?: string;
+    status?: AttemptState;
+    limit?: number;
+    cursor?: OwnedWorkCursor;
+  }): Promise<OwnedWorkPage>;
   requestDelete(input: { workId: WorkId; ownerId: OwnerId }): Promise<DeleteReceipt | null>;
   claimNext(workerId: WorkerId, leaseMs: number): Promise<ClaimedAttempt | null>;
   markSubmissionStarted(claim: ClaimedAttempt): Promise<boolean>;

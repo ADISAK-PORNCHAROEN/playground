@@ -32,6 +32,7 @@ export function publicWork(work: OwnedWork) {
     service: work.service,
     title: work.displayName,
     status: work.status,
+    retryable: work.retryable,
     result,
     createdAt: work.createdAt.toISOString(),
     updatedAt: work.updatedAt.toISOString(),

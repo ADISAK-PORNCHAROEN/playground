@@ -38,3 +38,4 @@ input[type="file"].visually-hidden{width:1px;height:1px;padding:0;border:0}
 .message-image-preview{width:min(100%,420px);height:240px;border-radius:10px;background-color:#fff}@media(max-width:760px){.message-image-preview{height:180px}}
 
 .history-filters{display:grid;gap:6px;padding:0 8px 9px}.history-filters input,.history-filters select{width:100%;min-width:0;border:1px solid #dce3dd;border-radius:6px;background:#fff;color:#405047;padding:8px;font-size:11px}.history-item>span{display:grid;min-width:0;gap:3px;overflow:hidden;text-overflow:ellipsis}.history-item small{color:#89968c;font-size:9px;font-weight:400}
+.history-load-more{width:calc(100% - 20px);margin:4px 10px 8px;border:1px solid #dce3dd;border-radius:6px;background:#fff;color:#56635a;padding:8px;font-size:11px}.history-load-more:hover{background:#edf1eb}

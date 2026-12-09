@@ -1,13 +1,15 @@
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { UiIcon } from "@/components/ui/icon";
 import { signOutFromWorkbench } from "./sign-out-action";
 import { englishWorkbenchMessages, type WorkbenchLocale, type WorkbenchMessages } from "./messages";
-import { filterWorkbenchHistory, type ActiveWorkbenchItem, type TaskStatus, type WorkbenchHistoryItem, type WorkbenchService } from "./model";
+import { filterWorkbenchHistory, TASK_STATUSES, type ActiveWorkbenchItem, type TaskStatus, type WorkbenchHistoryItem, type WorkbenchService, type WorkbenchTaskHistoryFilter } from "./model";
 
 type SidebarProps = {
   service: WorkbenchService;
   history: WorkbenchHistoryItem[];
+  serverFiltered: boolean;
+  historyHasMore: boolean;
   activeItem: ActiveWorkbenchItem | null;
   busy: boolean;
   showSignOut: boolean;
@@ -18,6 +20,8 @@ type SidebarProps = {
   onLocaleChange: (locale: WorkbenchLocale) => void;
   onSelectService: (service: WorkbenchService) => void;
   onOpenHistory: (item: WorkbenchHistoryItem) => void;
+  onHistoryFilterChange: (service: "ocr" | "stt", filter: WorkbenchTaskHistoryFilter) => void;
+  onLoadMoreHistory: (service: "ocr" | "stt") => void;
   onClose: () => void;
 };
 
@@ -30,6 +34,8 @@ const toolIcons = {
 export function WorkbenchSidebar({
   service,
   history,
+  serverFiltered,
+  historyHasMore,
   activeItem,
   busy,
   showSignOut,
@@ -40,6 +46,8 @@ export function WorkbenchSidebar({
   onLocaleChange,
   onSelectService,
   onOpenHistory,
+  onHistoryFilterChange,
+  onLoadMoreHistory,
   onClose,
 }: SidebarProps) {
   const [filters, setFilters] = useState<Record<WorkbenchService, { query: string; status: string }>>({
@@ -48,10 +56,32 @@ export function WorkbenchSidebar({
     stt: { query: "", status: "all" },
   });
   const { query, status } = filters[service];
-  const filteredHistory = useMemo(() => filterWorkbenchHistory(history, { query, status }), [history, query, status]);
-  const statuses = [...new Set(history.map((item) => item.status))].sort();
+  const taskService = service === "chat" ? null : service;
+  const remoteTaskHistory = serverFiltered && taskService !== null;
+  const pendingFilterUpdate = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const filteredHistory = useMemo(
+    () => remoteTaskHistory ? history : filterWorkbenchHistory(history, { query, status }),
+    [history, query, remoteTaskHistory, status],
+  );
+  const statuses = remoteTaskHistory
+    ? TASK_STATUSES.filter((item) => item !== "unknown")
+    : [...new Set(history.map((item) => item.status))].sort();
   const navigationLabel = service === "chat" ? messages.navigation.recentChats : messages.navigation.recentTasks;
   const recentHistoryLabel = service === "chat" ? messages.navigation.recentChatsEmpty : messages.navigation.recentTasksEmpty;
+
+  useEffect(() => () => {
+    if (pendingFilterUpdate.current) clearTimeout(pendingFilterUpdate.current);
+  }, []);
+
+  function updateFilter(next: WorkbenchTaskHistoryFilter) {
+    setFilters((current) => ({ ...current, [service]: next }));
+    if (!remoteTaskHistory || !taskService) return;
+    if (pendingFilterUpdate.current) clearTimeout(pendingFilterUpdate.current);
+    pendingFilterUpdate.current = setTimeout(() => {
+      pendingFilterUpdate.current = null;
+      onHistoryFilterChange(taskService, next);
+    }, 200);
+  }
 
   return (
     <>
@@ -98,13 +128,13 @@ export function WorkbenchSidebar({
             aria-label={messages.navigation.searchHistory}
             type="search"
             value={query}
-            onChange={(event) => setFilters((current) => ({ ...current, [service]: { ...current[service], query: event.target.value } }))}
+            onChange={(event) => updateFilter({ query: event.target.value, status })}
             placeholder={messages.navigation.searchHistory}
           />
           <select
             aria-label={messages.navigation.filterHistoryByStatus}
             value={status}
-            onChange={(event) => setFilters((current) => ({ ...current, [service]: { ...current[service], status: event.target.value } }))}
+            onChange={(event) => updateFilter({ query, status: event.target.value })}
           >
             <option value="all">{messages.navigation.allStatuses}</option>
             {statuses.map((itemStatus) => (
@@ -137,10 +167,15 @@ export function WorkbenchSidebar({
             ))
           ) : (
             <p className="history-empty">
-              {history.length
+              {query.trim() || status !== "all" || history.length
                 ? messages.navigation.noMatchingHistory
                 : <>{messages.navigation.noHistoryYet}<br />{recentHistoryLabel}</>}
             </p>
+          )}
+          {remoteTaskHistory && taskService && historyHasMore && (
+            <button type="button" className="history-load-more" onClick={() => onLoadMoreHistory(taskService)}>
+              {messages.navigation.loadMoreHistory}
+            </button>
           )}
         </div>
         <div className="sidebar-label">{messages.navigation.language}</div>

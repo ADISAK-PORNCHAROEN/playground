@@ -5,6 +5,7 @@ type MockWork = {
   service: "ocr";
   title: string;
   status: string;
+  retryable?: boolean;
   result: unknown;
   createdAt: string;
   updatedAt: string;
@@ -32,8 +33,16 @@ async function mockHistory(page: Page, ocrItems: MockWork[] = [originalWork], st
   await page.route("**/api/conversations*", (route) => route.fulfill({ json: { items: [] } }));
   await page.route("**/api/jobs*", async (route) => {
     if (route.request().method() === "GET") {
-      const service = new URL(route.request().url()).searchParams.get("service");
-      return route.fulfill({ json: { items: service === "ocr" ? ocrItems : sttItems } });
+      const url = new URL(route.request().url());
+      const service = url.searchParams.get("service");
+      const query = url.searchParams.get("q")?.trim().toLocaleLowerCase() ?? "";
+      const status = url.searchParams.get("status") ?? "all";
+      const items = service === "ocr" ? ocrItems : sttItems;
+      const filtered = items.filter((item) => {
+        const record = item as MockWork;
+        return (!query || record.title.toLocaleLowerCase().includes(query)) && (status === "all" || record.status === status);
+      });
+      return route.fulfill({ json: { items: filtered, nextCursor: null } });
     }
     return route.continue();
   });
@@ -56,6 +65,39 @@ test("durable history search and status filters narrow the current module", asyn
   await expect(page.getByRole("button", { name: /Receipt\.png/i })).toHaveCount(0);
 });
 
+test("durable task history searches beyond the loaded page and can load older results", async ({ page, isMobile }) => {
+  test.skip(process.env.NEXT_PUBLIC_WORKBENCH_DURABLE !== "1", "run with the durable workbench client enabled");
+  const requests: URL[] = [];
+  const olderWork = work("60dba7d9-4d0b-4dbe-8e50-1d97f1b3c001", "Older record 126.pdf", "completed");
+  const archiveWork = work("60dba7d9-4d0b-4dbe-8e50-1d97f1b3c002", "Deep archive needle.pdf", "failed");
+  await page.route("**/api/conversations*", (route) => route.fulfill({ json: { items: [] } }));
+  await page.route("**/api/jobs*", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const url = new URL(route.request().url());
+    requests.push(url);
+    if (url.searchParams.get("service") !== "ocr") return route.fulfill({ json: { items: [], nextCursor: null } });
+    const query = url.searchParams.get("q")?.toLocaleLowerCase() ?? "";
+    if (query) return route.fulfill({ json: { items: [archiveWork], nextCursor: null } });
+    if (url.searchParams.has("cursor")) return route.fulfill({ json: { items: [olderWork], nextCursor: null } });
+    const firstPage = Array.from({ length: 50 }, (_, index) =>
+      work(`60dba7d9-4d0b-4dbe-8e50-1d97f1b3${String(index + 10).padStart(4, "0")}`, `Recent record ${index + 1}.pdf`, "completed"),
+    );
+    return route.fulfill({ json: { items: firstPage, nextCursor: "older-page" } });
+  });
+
+  await page.goto("/workbench/ocr");
+  await openSidebar(page, isMobile);
+  await expect(page.getByRole("button", { name: /Recent record 1\.pdf/i })).toBeVisible();
+  await page.getByRole("button", { name: "Load more history" }).click();
+  await expect(page.getByRole("button", { name: /Older record 126\.pdf/i })).toBeVisible();
+  await page.getByLabel("Search history").fill("archive needle");
+  await page.getByLabel("Filter history by status").selectOption("failed");
+  await expect(page.getByRole("button", { name: /Deep archive needle\.pdf/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Recent record/i })).toHaveCount(0);
+  expect(requests.some((url) => url.searchParams.get("q") === "archive needle" && url.searchParams.get("status") === "failed")).toBe(true);
+  expect(requests.some((url) => url.searchParams.get("cursor") === "older-page")).toBe(true);
+});
+
 test("OCR history keeps the previous pages visible while a retry is queued", async ({ page, isMobile }) => {
   test.skip(process.env.NEXT_PUBLIC_WORKBENCH_DURABLE !== "1", "run with the durable workbench client enabled");
   await mockHistory(page, [originalWork]);
@@ -76,6 +118,7 @@ test("OCR history keeps the previous pages visible while a retry is queued", asy
 test("owner can retry partial OCR while retaining the earlier page result", async ({ page, isMobile }) => {
   test.skip(process.env.NEXT_PUBLIC_WORKBENCH_DURABLE !== "1", "run with the durable workbench client enabled");
   const partialWork = work(originalWork.id, "Invoice January.png", "partially-completed", originalWork.result);
+  partialWork.retryable = true;
   await mockHistory(page, [partialWork]);
   await page.route(`**/api/jobs/${originalWork.id}/ocr`, (route) => route.fulfill({
     json: {
@@ -97,6 +140,22 @@ test("owner can retry partial OCR while retaining the earlier page result", asyn
   await confirmation.getByRole("button", { name: "Retry OCR task" }).click();
   await expect(page.locator(".task-status strong")).toHaveText("Queued");
   await expect(page.getByLabel("Edited text")).toHaveValue("Kept from the previous attempt");
+});
+
+test("failed task history exposes retry only when the server marks that failure retryable", async ({ page, isMobile }) => {
+  test.skip(process.env.NEXT_PUBLIC_WORKBENCH_DURABLE !== "1", "run with the durable workbench client enabled");
+  const retryable = work("24a1cbbf-53f8-4a3c-92e0-0fd2ce0711db", "Retryable failure.pdf", "failed");
+  retryable.retryable = true;
+  const unsupported = work("7b8f05f0-2d16-45a2-8f20-853f66cc7d8d", "Unsupported failure.pdf", "failed");
+  unsupported.retryable = false;
+  await mockHistory(page, [retryable, unsupported]);
+
+  await page.goto("/workbench/ocr");
+  await openSidebar(page, isMobile);
+  await page.getByRole("button", { name: /Unsupported failure\.pdf/i }).click();
+  await expect(page.getByRole("button", { name: "Retry failed task" })).toHaveCount(0);
+  await page.getByRole("button", { name: /Retryable failure\.pdf/i }).click();
+  await expect(page.getByRole("button", { name: "Retry failed task" })).toBeVisible();
 });
 
 test("duplicate OCR upload offers existing work or a clearly requested new job", async ({ page }) => {

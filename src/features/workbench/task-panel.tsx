@@ -118,7 +118,7 @@ export function TaskPanel({
                         {messages.task.viewResult}
                       </button>
                     )}
-                    {taskBackend === "jobs" && (currentTask.status === "failed" || (service === "ocr" && partial)) && (
+                    {taskBackend === "jobs" && currentTask.retryable && (currentTask.status === "failed" || (service === "ocr" && partial)) && (
                       <button type="button" onClick={() => onRunTaskAction("retry-task")} disabled={busy}>
                         {service === "ocr" && partial ? messages.task.retryPartialOcr : messages.task.retryTask}
                       </button>

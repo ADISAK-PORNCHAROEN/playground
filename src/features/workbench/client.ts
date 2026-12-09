@@ -16,11 +16,13 @@ import {
   type WorkbenchConversationDetails,
   type WorkbenchOperation,
   type WorkbenchOperationResult,
+  type WorkbenchTaskHistoryFilter,
+  type WorkbenchTaskHistoryPage,
   type WorkbenchTask,
 } from "./model";
 
 export type WorkbenchClientFailure =
-  | { kind: "unexpected-response" | "service-failed" | "submission-unknown" | "message-too-large" }
+  | { kind: "unexpected-response" | "service-failed" | "submission-unknown" | "message-too-large" | "upload-in-progress" }
   | { kind: "duplicate-upload"; work: WorkbenchTask };
 
 type WorkbenchClientFailureKind = Exclude<WorkbenchClientFailure, { kind: "duplicate-upload" }> ["kind"];
@@ -123,6 +125,7 @@ async function demoTaskRun(
     title: isSubmit ? (operation.file.name || "Untitled file").slice(0, 200) : "",
     status: demoStatus(data.status),
     result: demoTaskResult(data, operation.kind === "load-result"),
+    retryable: false,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -180,6 +183,9 @@ async function jobsRun(operation: Exclude<WorkbenchOperation, { kind: "submit-ch
         }
         throw new WorkbenchClientError({ kind: "duplicate-upload", work: duplicate });
       }
+      if (response.status === 409 && data.error === "duplicate-upload-in-progress") {
+        throw new WorkbenchClientError("upload-in-progress");
+      }
       throw errorFrom(data);
     }
 
@@ -212,15 +218,29 @@ async function jobsRun(operation: Exclude<WorkbenchOperation, { kind: "submit-ch
   return { kind: "task-work", work: await taskFromResponse(response, operation.service) };
 }
 
-async function loadTaskHistory(service: TaskService, signal?: AbortSignal) {
-  const response = await fetch(`/api/jobs?service=${service}`, {
+async function loadTaskHistory(
+  service: TaskService,
+  filter: WorkbenchTaskHistoryFilter,
+  cursor?: string,
+  signal?: AbortSignal,
+): Promise<WorkbenchTaskHistoryPage> {
+  const params = new URLSearchParams({ service, limit: "50" });
+  if (filter.query.trim()) params.set("q", filter.query.trim());
+  if (filter.status && filter.status !== "all") params.set("status", filter.status);
+  if (cursor) params.set("cursor", cursor);
+  const response = await fetch(`/api/jobs?${params.toString()}`, {
     cache: "no-store",
     signal,
   });
   const data = await readResponse(response);
   if (!response.ok) throw errorFrom(data);
-  if (!Array.isArray(data.items)) throw new WorkbenchClientError("unexpected-response");
-  return data.items.map((item) => taskToHistoryItem(parseWorkbenchTask(item, service)));
+  if (!Array.isArray(data.items) || (data.nextCursor !== null && typeof data.nextCursor !== "string")) {
+    throw new WorkbenchClientError("unexpected-response");
+  }
+  return {
+    items: data.items.map((item) => taskToHistoryItem(parseWorkbenchTask(item, service))),
+    nextCursor: data.nextCursor as string | null,
+  };
 }
 
 async function listConversations(signal?: AbortSignal): Promise<WorkbenchConversation[]> {
@@ -338,15 +358,13 @@ export const playgroundWorkbenchClient: WorkbenchClient = {
   taskBackend: "jobs",
   chatBackend: "conversations",
   async loadHistory(signal) {
-    const [conversations, ocrHistory, sttHistory] = await Promise.all([
-      listConversations(signal),
-      loadTaskHistory("ocr", signal),
-      loadTaskHistory("stt", signal),
-    ]);
-    return [...conversations.map(conversationToHistoryItem), ...ocrHistory, ...sttHistory].sort(
+    const conversations = await listConversations(signal);
+    return conversations.map(conversationToHistoryItem).sort(
       (left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt),
     );
   },
+
+  searchTaskHistory: loadTaskHistory,
 
   async saveHistory() {},
 
