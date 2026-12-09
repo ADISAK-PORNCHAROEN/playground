@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 import type { AttemptId, AttemptState, ClaimedAttempt, JobService, Lease, ObjectKey, UpstreamId, WorkId, WorkerId } from "./domain";
-import type { ClaimedDeletion, ClaimedDeletionAttempt, CleanupStatus, DeleteReceipt, EnqueueWorkInput, JobRepository, OwnedWork, RepositoryOptions, StorageCleanupStatus, UpstreamCleanupStatus } from "./repository-types";
+import { encodeOwnedWorkCursor } from "./history-cursor";
+import type { BeginUploadInput, BeginUploadResult, ClaimedDeletion, ClaimedDeletionAttempt, CleanupStatus, DeleteReceipt, EnqueueWorkInput, JobRepository, OwnedWork, RepositoryOptions, StorageCleanupStatus, UpstreamCleanupStatus } from "./repository-types";
 
 type Queryable = Pick<Pool, "query">;
 type SqlRow = QueryResultRow & Record<string, unknown>;
@@ -43,6 +44,14 @@ function service(value: unknown): JobService {
   if (value === "ocr" || value === "stt") return value;
   throw new Error("Invalid database job service");
 }
+
+const RETRYABLE_FAILURE_CODES = new Set<string>([
+  "provider-failed",
+  "provider-rejected",
+  "upstream-expired",
+  "capture-unavailable",
+  "provider-unavailable-before-submit",
+]);
 
 function attemptClaim(row: SqlRow): ClaimedAttempt {
   const base = {
@@ -91,7 +100,14 @@ function storageCleanupStatus(value: unknown): StorageCleanupStatus {
 }
 
 function ownedWork(row: SqlRow): OwnedWork {
+  const workService = service(row.service);
   const attemptIdValue = row.attempt_id;
+  const attemptState = row.attempt_state;
+  const hasActiveLease = row.attempt_lease_expires_at instanceof Date && row.attempt_lease_expires_at > new Date();
+  const retryableFailure = row.status === "failed" && attemptState === "failed" &&
+    RETRYABLE_FAILURE_CODES.has(String(row.failure_code)) && !hasActiveLease;
+  const retryablePartialOcr = workService === "ocr" && row.status === "partially-completed" &&
+    attemptState === "partially-completed" && !hasActiveLease;
   const latestAttempt = attemptIdValue === null ? null : {
     attemptId: id<AttemptId>(attemptIdValue, "attempt_id"),
     attemptNo: integer(row.attempt_no, "attempt_no"),
@@ -100,7 +116,7 @@ function ownedWork(row: SqlRow): OwnedWork {
     expiresAt: maybeDate(row.upstream_expires_at, "upstream_expires_at"),
     retryCount: integer(row.retry_count, "retry_count"),
     failureCode: typeof row.failure_code === "string" ? row.failure_code : null,
-    result: row.result ?? null,
+    result: row.attempt_result ?? null,
     updatedAt: date(row.attempt_updated_at, "attempt_updated_at"),
   };
   const workStatus = row.status;
@@ -109,7 +125,7 @@ function ownedWork(row: SqlRow): OwnedWork {
   }
   return {
     workId: id<WorkId>(row.id, "id"),
-    service: service(row.service),
+    service: workService,
     displayName: id<string>(row.display_name, "display_name"),
     status: workStatus as AttemptState,
     sourceSize: integer(row.source_size, "source_size"),
@@ -117,6 +133,8 @@ function ownedWork(row: SqlRow): OwnedWork {
     createdAt: date(row.created_at, "created_at"),
     updatedAt: date(row.updated_at, "updated_at"),
     latestAttempt,
+    result: row.work_result ?? null,
+    retryable: retryableFailure || retryablePartialOcr,
   };
 }
 
@@ -156,28 +174,67 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
   };
 
   return {
-    async beginUpload(input, leaseMs = 5 * 60_000) {
+    async beginUpload(input: BeginUploadInput, leaseMs = 5 * 60_000): Promise<BeginUploadResult> {
       if (!/^[a-f0-9]{64}$/.test(input.sourceSha256) || !Number.isSafeInteger(input.sourceSize) || input.sourceSize < 1) throw new Error("Invalid uploaded file metadata");
       if (!Number.isSafeInteger(leaseMs) || leaseMs < 1_000 || leaseMs > 10 * 60_000) throw new Error("Invalid upload stage lease duration");
       const uploadOwner = randomUUID() as WorkerId;
-      const result = await pool.query<SqlRow>(
-        `INSERT INTO ${s}.works (id, owner_id, service, display_name, original_object_key, source_sha256, source_size, content_type,
-           status, staging_lease_owner, staging_lease_expires_at, staging_fence)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'staging', $9,
-           clock_timestamp() + ($10::double precision * interval '1 millisecond'), 1)
-         RETURNING staging_fence, staging_lease_expires_at`,
-        [input.workId, input.ownerId, input.service, input.displayName, input.originalObjectKey, input.sourceSha256, input.sourceSize, input.contentType, uploadOwner, leaseMs],
-      );
-      return {
-        workId: input.workId,
-        ownerId: input.ownerId,
-        originalObjectKey: input.originalObjectKey,
-        lease: {
-          workerId: uploadOwner,
-          generation: BigInt(String(result.rows[0].staging_fence)),
-          expiresAt: date(result.rows[0].staging_lease_expires_at, "staging_lease_expires_at"),
-        },
-      };
+      return transaction(pool, async (client) => {
+        await client.query(
+          `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+          [JSON.stringify([input.ownerId, input.service, input.sourceSha256])],
+        );
+
+        if (!input.allowDuplicate) {
+          const uploading = await client.query(
+            `SELECT id FROM ${s}.works WHERE owner_id = $1 AND service = $2 AND source_sha256 = $3
+               AND deleted_at IS NULL AND status = 'staging' AND staging_lease_expires_at > clock_timestamp()
+             ORDER BY created_at DESC LIMIT 1`,
+            [input.ownerId, input.service, input.sourceSha256],
+          );
+          if (uploading.rowCount) return { kind: "upload-in-progress" };
+
+          const duplicate = await client.query<SqlRow>(
+            `SELECT ${ownedWorkColumns}
+             FROM ${s}.works w
+             LEFT JOIN LATERAL (
+               SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count,
+                 a.failure_code, a.lease_expires_at, a.result, a.updated_at
+               FROM ${s}.work_attempts a WHERE a.work_id = w.id ORDER BY a.attempt_no DESC LIMIT 1
+             ) a ON true
+             LEFT JOIN LATERAL (
+               SELECT a.result FROM ${s}.work_attempts a
+               WHERE a.work_id = w.id AND a.result IS NOT NULL ORDER BY a.attempt_no DESC LIMIT 1
+             ) retained ON true
+             WHERE w.owner_id = $1 AND w.service = $2 AND w.source_sha256 = $3
+               AND w.deleted_at IS NULL AND w.status <> 'staging'
+             ORDER BY w.created_at DESC LIMIT 1`,
+            [input.ownerId, input.service, input.sourceSha256],
+          );
+          if (duplicate.rows[0]) return { kind: "duplicate", work: ownedWork(duplicate.rows[0]) };
+        }
+
+        const result = await client.query<SqlRow>(
+          `INSERT INTO ${s}.works (id, owner_id, service, display_name, original_object_key, source_sha256, source_size, content_type,
+             status, staging_lease_owner, staging_lease_expires_at, staging_fence)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'staging', $9,
+             clock_timestamp() + ($10::double precision * interval '1 millisecond'), 1)
+           RETURNING staging_fence, staging_lease_expires_at`,
+          [input.workId, input.ownerId, input.service, input.displayName, input.originalObjectKey, input.sourceSha256, input.sourceSize, input.contentType, uploadOwner, leaseMs],
+        );
+        return {
+          kind: "started",
+          stage: {
+            workId: input.workId,
+            ownerId: input.ownerId,
+            originalObjectKey: input.originalObjectKey,
+            lease: {
+              workerId: uploadOwner,
+              generation: BigInt(String(result.rows[0].staging_fence)),
+              expiresAt: date(result.rows[0].staging_lease_expires_at, "staging_lease_expires_at"),
+            },
+          },
+        };
+      });
     },
 
     async publishOriginalObject(stage, write) {
@@ -255,17 +312,20 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
     async retryWork({ workId, attemptId, ownerId }) {
       return transaction(pool, async (client) => {
         const work = await client.query<SqlRow>(
-          `SELECT id, status FROM ${s}.works WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL FOR UPDATE`,
+          `SELECT id, status, service FROM ${s}.works WHERE id = $1 AND owner_id = $2 AND deleted_at IS NULL FOR UPDATE`,
           [workId, ownerId],
         );
         if (!work.rowCount) return false;
-        if (work.rows[0].status !== "failed") return false;
+        const workService = service(work.rows[0].service);
+        const canRetryPartialOcr = workService === "ocr" && work.rows[0].status === "partially-completed";
+        if (work.rows[0].status !== "failed" && !canRetryPartialOcr) return false;
         const previous = await client.query<SqlRow>(
           `SELECT attempt_no, state, failure_code, lease_expires_at FROM ${s}.work_attempts WHERE work_id = $1 ORDER BY attempt_no DESC LIMIT 1`,
           [workId],
         );
         const last = previous.rows[0];
-        if (!last || last.state !== "failed" || !["provider-failed", "provider-rejected", "upstream-expired", "capture-unavailable", "provider-unavailable-before-submit"].includes(String(last.failure_code)) || (last.lease_expires_at instanceof Date && last.lease_expires_at > new Date())) return false;
+        const retryableFailure = last?.state === "failed" && RETRYABLE_FAILURE_CODES.has(String(last.failure_code));
+        if (!last || (!retryableFailure && !(canRetryPartialOcr && last.state === "partially-completed")) || (last.lease_expires_at instanceof Date && last.lease_expires_at > new Date())) return false;
         const attemptNo = integer(last.attempt_no, "attempt_no") + 1;
         await client.query(
           `INSERT INTO ${s}.work_attempts (id, work_id, attempt_no, state) VALUES ($1, $2, $3, 'queued')`,
@@ -284,29 +344,64 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
         `SELECT ${ownedWorkColumns}
          FROM ${s}.works w
          LEFT JOIN LATERAL (
-           SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.result, a.updated_at
+           SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.lease_expires_at, a.result, a.updated_at
            FROM ${s}.work_attempts a WHERE a.work_id = w.id ORDER BY a.attempt_no DESC LIMIT 1
          ) a ON true
+         LEFT JOIN LATERAL (
+           SELECT a.result FROM ${s}.work_attempts a
+           WHERE a.work_id = w.id AND a.result IS NOT NULL ORDER BY a.attempt_no DESC LIMIT 1
+         ) retained ON true
          WHERE w.id = $1 AND w.owner_id = $2 AND w.deleted_at IS NULL AND w.status <> 'staging'`,
         [workId, ownerId],
       );
       return result.rows[0] ? ownedWork(result.rows[0]) : null;
     },
 
-    async listOwnedWorks({ ownerId, service: jobService, limit = 100 }) {
-      const safeLimit = Math.min(Math.max(integer(limit, "limit"), 1), 200);
+    async listOwnedWorks({ ownerId, service: jobService, query = "", status, limit = 50, cursor }) {
+      const safeLimit = integer(limit, "limit");
+      if (safeLimit < 1 || safeLimit > 100) throw new Error("History page size must be from 1 to 100");
+      if (query.length > 100) throw new Error("History search is too long");
+      const conditions = ["w.owner_id = $1", "w.service = $2", "w.deleted_at IS NULL", "w.status <> 'staging'"];
+      const values: unknown[] = [ownerId, jobService];
+      if (query.trim()) {
+        const escaped = query.trim().replaceAll("!", "!!").replaceAll("%", "!%").replaceAll("_", "!_");
+        values.push(`%${escaped}%`);
+        conditions.push(`w.display_name ILIKE $${values.length} ESCAPE '!'`);
+      }
+      if (status) {
+        values.push(status);
+        conditions.push(`w.status = $${values.length}`);
+      }
+      if (cursor) {
+        values.push(cursor.createdAt, cursor.workId);
+        conditions.push(`(w.created_at, w.id) < ($${values.length - 1}::timestamptz, $${values.length}::uuid)`);
+      }
+      values.push(safeLimit + 1);
       const result = await pool.query<SqlRow>(
-        `SELECT ${ownedWorkColumns}
+        `SELECT ${ownedWorkColumns},
+           to_char(w.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at
          FROM ${s}.works w
          LEFT JOIN LATERAL (
-           SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.result, a.updated_at
+           SELECT a.id, a.attempt_no, a.state, a.upstream_id, a.upstream_expires_at, a.retry_count, a.failure_code, a.lease_expires_at, a.result, a.updated_at
            FROM ${s}.work_attempts a WHERE a.work_id = w.id ORDER BY a.attempt_no DESC LIMIT 1
          ) a ON true
-         WHERE w.owner_id = $1 AND w.service = $2 AND w.deleted_at IS NULL AND w.status <> 'staging'
-         ORDER BY w.created_at DESC LIMIT $3`,
-        [ownerId, jobService, safeLimit],
+         LEFT JOIN LATERAL (
+           SELECT a.result FROM ${s}.work_attempts a
+           WHERE a.work_id = w.id AND a.result IS NOT NULL ORDER BY a.attempt_no DESC LIMIT 1
+         ) retained ON true
+         WHERE ${conditions.join(" AND ")}
+         ORDER BY w.created_at DESC, w.id DESC LIMIT $${values.length}`,
+        values,
       );
-      return result.rows.map(ownedWork);
+      const hasMore = result.rows.length > safeLimit;
+      const rows = result.rows.slice(0, safeLimit);
+      const last = rows.at(-1);
+      return {
+        items: rows.map(ownedWork),
+        nextCursor: hasMore && last
+          ? encodeOwnedWorkCursor({ createdAt: String(last.cursor_created_at), workId: id<WorkId>(last.id, "id") })
+          : null,
+      };
     },
 
     async requestDelete({ workId, ownerId }) {
@@ -763,5 +858,5 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
 }
 
 const ownedWorkColumns = `w.id, w.service, w.display_name, w.status, w.source_size, w.content_type, w.created_at, w.updated_at,
-  a.id AS attempt_id, a.attempt_no, a.state AS attempt_state, a.upstream_id, a.upstream_expires_at,
-  a.retry_count, a.failure_code, a.result, a.updated_at AS attempt_updated_at`;
+  a.id AS attempt_id, a.attempt_no, a.state AS attempt_state, a.upstream_id, a.upstream_expires_at, a.lease_expires_at AS attempt_lease_expires_at,
+  a.retry_count, a.failure_code, a.result AS attempt_result, retained.result AS work_result, a.updated_at AS attempt_updated_at`;

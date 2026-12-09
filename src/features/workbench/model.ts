@@ -54,7 +54,24 @@ export type WorkbenchHistoryItem = {
   result: string | null;
   prompt: string | null;
   createdAt: string;
+  retryable?: boolean;
 };
+
+export type WorkbenchHistoryFilter = {
+  query: string;
+  status: string | "all";
+};
+
+export function filterWorkbenchHistory(
+  history: WorkbenchHistoryItem[],
+  filter: WorkbenchHistoryFilter,
+): WorkbenchHistoryItem[] {
+  const query = filter.query.trim().toLocaleLowerCase();
+  return history.filter((item) =>
+    (!query || item.title.toLocaleLowerCase().includes(query)) &&
+    (filter.status === "all" || item.status === filter.status),
+  );
+}
 
 export type WorkbenchTask = {
   id: string;
@@ -63,8 +80,25 @@ export type WorkbenchTask = {
   title: string;
   status: TaskStatus;
   result: string | null;
+  retryable: boolean;
   createdAt: string;
   updatedAt: string;
+};
+
+export type DuplicateUpload = {
+  service: TaskService;
+  file: File;
+  existing: WorkbenchTask;
+};
+
+export type WorkbenchTaskHistoryFilter = {
+  query: string;
+  status: string;
+};
+
+export type WorkbenchTaskHistoryPage = {
+  items: WorkbenchHistoryItem[];
+  nextCursor: string | null;
 };
 
 export type ActiveWorkbenchItem =
@@ -82,11 +116,12 @@ export type ActiveWorkbenchItem =
       jobId: string | null;
       status: TaskStatus;
       result: string;
+      retryable: boolean;
     };
 
 export type WorkbenchOperation =
   | { kind: "submit-chat"; message: string; file: File | null }
-  | { kind: "submit-task"; service: TaskService; file: File }
+  | { kind: "submit-task"; service: TaskService; file: File; allowDuplicate?: boolean }
   | { kind: "refresh-status"; service: TaskService; jobId: string }
   | { kind: "load-result"; service: TaskService; jobId: string }
   | { kind: "retry-task"; service: TaskService; jobId: string }
@@ -111,6 +146,12 @@ export type WorkbenchClient = {
   taskBackend?: "demo" | "jobs";
   chatBackend?: "demo" | "conversations";
   loadHistory: (signal?: AbortSignal) => Promise<WorkbenchHistoryItem[]>;
+  searchTaskHistory?: (
+    service: TaskService,
+    filter: WorkbenchTaskHistoryFilter,
+    cursor?: string,
+    signal?: AbortSignal,
+  ) => Promise<WorkbenchTaskHistoryPage>;
   saveHistory: (item: SaveHistoryInput) => Promise<void>;
   run: (operation: WorkbenchOperation) => Promise<WorkbenchOperationResult>;
   listConversations?: (signal?: AbortSignal) => Promise<WorkbenchConversation[]>;
@@ -198,6 +239,7 @@ export function parseWorkbenchTask(value: unknown, expectedService?: TaskService
     title: value.title,
     status: taskStatus(value.status),
     result: formatWorkbenchResult(value.result),
+    retryable: value.retryable === true,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   };
@@ -303,6 +345,7 @@ export function taskToHistoryItem(task: WorkbenchTask): WorkbenchHistoryItem {
     result: task.result,
     prompt: null,
     createdAt: task.createdAt,
+    retryable: task.retryable,
   };
 }
 
@@ -343,6 +386,7 @@ export function historyItemToActive(item: WorkbenchHistoryItem): ActiveWorkbench
     jobId: item.upstreamId,
     status: taskStatus(item.status),
     result: item.result ?? "",
+    retryable: item.retryable === true,
   };
 }
 
