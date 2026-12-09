@@ -145,6 +145,9 @@ export async function appendTurn(id: string, owner: string, requestId: string, c
       return existing;
     }
     const existing = await messages(client, id);
+    if (file && existing.some((message) => message.attachment_filename !== null)) {
+      throw new ChatAttachmentLimitError();
+    }
     const recent = existing.slice(-40).map(({ role, content: text, attachment_filename }) => ({
       role,
       content: attachment_filename ? text + "\n\n[Document attached]" : text,
@@ -206,4 +209,8 @@ export async function appendTurn(id: string, owner: string, requestId: string, c
 
 export class ChatUpstreamError extends Error {
   constructor(readonly status: number) { super("Chat service failed"); }
+}
+
+export class ChatAttachmentLimitError extends Error {
+  constructor() { super("Conversation already has an attachment"); }
 }

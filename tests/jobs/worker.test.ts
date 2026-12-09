@@ -5,6 +5,7 @@ import type { ObjectStore } from "../../src/server/storage/minio";
 import type { AttemptId, ClaimedAttempt, ObjectKey, UpstreamId, WorkId, WorkerId } from "../../src/server/jobs/domain";
 import type { ClaimedDeletion, CleanupStatus } from "../../src/server/jobs/repository-types";
 import type { OcrIntegration, SttIntegration } from "../../src/server/integrations/jobs";
+import { UpstreamHttpError } from "../../src/server/integrations/http";
 import { createOcrIntegration } from "../../src/server/integrations/ocr";
 import { createSttIntegration } from "../../src/server/integrations/stt";
 import { createWorker } from "../../src/worker/runner";
@@ -12,17 +13,17 @@ import { createWorker } from "../../src/worker/runner";
 const source = new Uint8Array([1, 2, 3, 4]);
 const sourceHash = createHash("sha256").update(source).digest("hex");
 
-function claimed(state: "queued" | "running" | "capturing"): ClaimedAttempt {
+function claimed(state: "queued" | "running" | "capturing", service: "ocr" | "stt" = "ocr"): ClaimedAttempt {
   const base = {
     workId: randomUUID() as WorkId,
     attemptId: randomUUID() as AttemptId,
     attemptNo: 1,
-    service: "ocr" as const,
+    service,
     retryCount: 0,
-    displayName: "synthetic.pdf",
+    displayName: service === "ocr" ? "synthetic.pdf" : "synthetic.wav",
     originalObjectKey: `private/${randomUUID()}` as ObjectKey,
     sourceSha256: sourceHash,
-    contentType: "application/pdf",
+    contentType: service === "ocr" ? "application/pdf" : "audio/wav",
     sourceSize: source.byteLength,
     lease: { workerId: "worker-test" as WorkerId, generation: BigInt(1), expiresAt: new Date(Date.now() + 120_000) },
   };
@@ -30,13 +31,15 @@ function claimed(state: "queued" | "running" | "capturing"): ClaimedAttempt {
   return { ...base, state, upstreamId: "upstream-1" as UpstreamId, upstreamExpiresAt: new Date(Date.now() + 3_600_000) };
 }
 
-function makeObjectStore(options: { imageKey?: ObjectKey; deleteConfirmed?: boolean } = {}) {
+function makeObjectStore(options: { imageKey?: ObjectKey; sourceKey?: ObjectKey; sourceBytes?: Uint8Array; deleteConfirmed?: boolean; contentType?: string } = {}) {
   const stored = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const puts: string[] = [];
+  const deletes: string[] = [];
+  if (options.sourceKey && options.sourceBytes) stored.set(options.sourceKey, { bytes: options.sourceBytes, contentType: "application/pdf" });
   const objects: ObjectStore = {
     async get(key) {
-      if (key !== options.imageKey) {
-        return { body: (async function* () { yield source; })(), contentType: "application/pdf", size: source.byteLength };
+      if (key !== options.imageKey && key !== options.sourceKey) {
+        return { body: (async function* () { yield source; })(), contentType: options.contentType ?? "application/pdf", size: source.byteLength };
       }
       const value = stored.get(key);
       return value ? { body: (async function* () { yield value.bytes; })(), contentType: value.contentType, size: value.bytes.byteLength } : null;
@@ -51,9 +54,13 @@ function makeObjectStore(options: { imageKey?: ObjectKey; deleteConfirmed?: bool
       stored.set(key, { bytes, contentType });
       puts.push(key);
     },
-    async delete() { return { physicallyDeleted: options.deleteConfirmed ?? true }; },
+    async delete(key) {
+      deletes.push(key);
+      if (options.deleteConfirmed ?? true) stored.delete(key);
+      return { physicallyDeleted: options.deleteConfirmed ?? true };
+    },
   };
-  return { objects, stored, puts };
+  return { objects, stored, puts, deletes };
 }
 
 function makeOcr(overrides: Partial<OcrIntegration> = {}): OcrIntegration {
@@ -100,6 +107,37 @@ test("an ambiguous submission is not submitted a second time", async () => {
   };
   const ocr = makeOcr({ async submit() { submissions += 1; throw new Error("connection timed out after request write"); } });
   const worker = createWorker(dependencies(repository, makeObjectStore().objects, ocr));
+
+  assert.equal(await worker.runOnce(), "processed");
+  assert.equal(await worker.runOnce(), "idle");
+  assert.equal(state, "submission-unknown");
+  assert.equal(submissions, 1);
+});
+
+test("STT submits the retained audio with turbo and does not retry an ambiguous submission", async () => {
+  const claim = claimed("queued", "stt");
+  let state = "queued";
+  let submissions = 0;
+  const repository = {
+    async claimDeletion() { return null; },
+    async claimNext() { return state === "queued" ? claim : null; },
+    async renewAttemptLease() { return true; },
+    async markSubmissionStarted() { state = "submitting"; return true; },
+    async markSubmissionUnknown() { state = "submission-unknown"; return true; },
+  };
+  const sttIntegration = createSttIntegration({ STT_API_URL: "https://stt.example" }, async (input, init) => {
+    submissions += 1;
+    assert.equal(new URL(String(input)).pathname, "/jobs");
+    assert.equal(init?.method, "POST");
+    const form = init?.body as FormData;
+    assert.equal(form.get("model"), "turbo");
+    const file = form.get("file");
+    assert.ok(file instanceof File);
+    assert.equal(file.name, "synthetic.wav");
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), source);
+    return new Response("upstream may have accepted this request", { status: 429 });
+  });
+  const worker = createWorker(dependencies(repository, makeObjectStore({ contentType: "audio/wav" }).objects, makeOcr(), sttIntegration));
 
   assert.equal(await worker.runOnce(), "processed");
   assert.equal(await worker.runOnce(), "idle");
@@ -219,6 +257,75 @@ test("OCR capture stores attempt-scoped images and removes provider URLs from sa
   assert.equal(result.pages[0].imageObjectKey, imageKey);
   assert.equal("image_url" in result.pages[0], false);
   assert.equal(result.pages[1].imageObjectKey, null);
+});
+
+test("a worker persists completed OCR pages before the provider result expires", async () => {
+  const expiresAt = Date.now() + 10_000;
+  const runningClaim = { ...claimed("running"), upstreamExpiresAt: new Date(expiresAt) };
+  const captureClaim = { ...runningClaim, state: "capturing" } as ClaimedAttempt;
+  const imageKey = `works/${runningClaim.workId}/attempts/${runningClaim.attemptId}/ocr/pages/1/image` as ObjectKey;
+  const storage = makeObjectStore({ imageKey });
+  let state: "running" | "capturing" = "running";
+  let providerResultAvailable = true;
+  let completed: { state: string; result: unknown } | undefined;
+  const repository = {
+    async claimDeletion() { return null; },
+    async claimNext() { return state === "running" ? runningClaim : captureClaim; },
+    async renewAttemptLease() { return true; },
+    async markCapturing() { state = "capturing"; return true; },
+    async registerResultObject() { return true; },
+    async publishResultObject(_claim: ClaimedAttempt, key: ObjectKey, write: () => Promise<void>) { await write(); return storage.stored.has(key); },
+    async completeAttempt(_claim: ClaimedAttempt, finalState: string, result: unknown) { completed = { state: finalState, result }; return true; },
+  };
+  const ocr = makeOcr({
+    async status() {
+      return { status: "completed", expiresAt: new Date(expiresAt) };
+    },
+    async pages() {
+      assert.equal(providerResultAvailable, true);
+      assert.ok(Date.now() < expiresAt);
+      return { status: "completed", pages: [{ page_number: 1, status: "completed", original_text: "synthetic text", ocr_duration_ms: 10, image_url: "http://provider.invalid/page/1" }] };
+    },
+    async pageImage() {
+      assert.equal(providerResultAvailable, true);
+      assert.ok(Date.now() < expiresAt);
+      return { bytes: new Uint8Array([9, 8, 7]), contentType: "image/png" };
+    },
+  });
+  const worker = createWorker(dependencies(repository, storage.objects, ocr));
+
+  await worker.runOnce();
+  assert.equal(state, "capturing");
+  await worker.runOnce();
+  providerResultAvailable = false;
+  assert.equal(completed?.state, "completed");
+  const result = completed?.result as { pages: Array<Record<string, unknown>> };
+  assert.equal(result.pages[0]?.original_text, "synthetic text");
+  assert.equal(result.pages[0]?.imageObjectKey, imageKey);
+  assert.deepEqual(storage.stored.get(imageKey)?.bytes, new Uint8Array([9, 8, 7]));
+});
+
+test("an expired OCR job fails visibly while its source remains available", async () => {
+  const claim = claimed("running");
+  const storage = makeObjectStore({ sourceKey: claim.originalObjectKey, sourceBytes: source });
+  let failure: string | undefined;
+  const repository = {
+    async claimDeletion() { return null; },
+    async claimNext() { return claim; },
+    async renewAttemptLease() { return true; },
+    async markAttemptFailed(_claim: ClaimedAttempt, code: string) { failure = code; return true; },
+  };
+  const ocr = makeOcr({ async status() { throw new UpstreamHttpError(404); } });
+  const worker = createWorker(dependencies(repository, storage.objects, ocr));
+
+  await worker.runOnce();
+  assert.equal(failure, "upstream-expired");
+  const retained = await storage.objects.get(claim.originalObjectKey);
+  assert.ok(retained);
+  const retainedChunks: Uint8Array[] = [];
+  for await (const chunk of retained.body) retainedChunks.push(chunk);
+  assert.deepEqual(retainedChunks, [source]);
+  assert.deepEqual(storage.deletes, []);
 });
 
 test("a tombstone prevents a stale capture claim from publishing an image or result", async () => {

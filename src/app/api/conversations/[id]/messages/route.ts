@@ -1,4 +1,13 @@
-import { appendTurn, apiFailure, ChatUpstreamError, ownerId, publicMessage, sameOrigin, validWorkId } from "@/server/chat-api";
+import {
+  appendTurn,
+  apiFailure,
+  ChatAttachmentLimitError,
+  ChatUpstreamError,
+  ownerId,
+  publicMessage,
+  sameOrigin,
+  validWorkId,
+} from "@/server/chat-api";
 import { CHAT_UPLOAD_MAX_BYTES, chatUploadMediaType, safeChatFilename, validateChatUpload } from "@/server/chat-upload-policy";
 
 const MAX_CHAT_REQUEST_BYTES = CHAT_UPLOAD_MAX_BYTES + 64 * 1024;
@@ -59,6 +68,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const result = await appendTurn(id, owner, idempotencyKey, message.trim(), file);
     return result ? Response.json({ messages: result.map(publicMessage) }, { headers: { "Cache-Control": "no-store" } }) : Response.json({ error: "Conversation not found." }, { status: 404 });
   } catch (error) {
+    if (error instanceof ChatAttachmentLimitError) {
+      return Response.json({ error: "This conversation already has an attachment. Start a new conversation to attach a file." }, { status: 409 });
+    }
     if (error instanceof ChatUpstreamError) return Response.json({ error: "Chat service could not answer. Please try again." }, { status: error.status === 429 ? 429 : 502 });
     if (error instanceof Error && error.message === "Idempotency conflict") return Response.json({ error: "Message request conflicts with an earlier request." }, { status: 409 });
     return apiFailure(error);
