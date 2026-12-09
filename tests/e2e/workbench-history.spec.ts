@@ -232,6 +232,8 @@ test("failed task history exposes retry only when the server marks that failure 
   await openSidebar(page, isMobile);
   await page.getByRole("button", { name: /Retryable failure\.pdf/i }).click();
   await expect(page.getByRole("button", { name: "Retry failed task" })).toBeVisible();
+  await page.getByRole("button", { name: "Retry failed task" }).click();
+  await expect(page.getByRole("dialog").getByText("Retry this failed task? Processing may start again or resume checking the existing job.")).toBeVisible();
 });
 
 test("duplicate OCR upload offers existing work or a clearly requested new job", async ({ page }) => {

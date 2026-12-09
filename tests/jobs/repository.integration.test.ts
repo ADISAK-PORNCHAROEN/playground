@@ -217,6 +217,71 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     assert.equal((await repository.getOwnedWork({ workId: nonRetryableFailureWorkId, ownerId }))?.retryable, false);
     assert.equal(await repository.retryWork({ workId: nonRetryableFailureWorkId, ownerId, attemptId: randomUUID() as AttemptId }), false);
 
+    const pollingWorkId = randomUUID() as WorkId;
+    const pollingAttemptId = randomUUID() as AttemptId;
+    await repository.enqueueWork({ workId: pollingWorkId, attemptId: pollingAttemptId, ownerId, service: "stt", displayName: "poll.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "9".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'failed', upstream_id = 'known-upstream', failure_code = 'provider-status-unavailable', retry_count = 8 WHERE id = $1`, [pollingAttemptId]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'failed' WHERE id = $1`, [pollingWorkId]);
+    await pool.query(`UPDATE "${schema}".work_attempts SET lease_owner = 'other-worker', lease_expires_at = clock_timestamp() + interval '1 minute' WHERE id = $1`, [pollingAttemptId]);
+    assert.equal((await repository.getOwnedWork({ workId: pollingWorkId, ownerId }))?.retryable, false);
+    assert.equal(await repository.retryWork({ workId: pollingWorkId, ownerId, attemptId: randomUUID() as AttemptId }), false);
+    await pool.query(`UPDATE "${schema}".work_attempts SET lease_owner = NULL, lease_expires_at = NULL WHERE id = $1`, [pollingAttemptId]);
+    assert.equal((await repository.getOwnedWork({ workId: pollingWorkId, ownerId }))?.retryable, true);
+    assert.equal(await repository.retryWork({ workId: pollingWorkId, ownerId: "another-owner" as OwnerId, attemptId: randomUUID() as AttemptId }), false);
+    const pollingRetries = await Promise.all([1, 2].map(() => repository.retryWork({ workId: pollingWorkId, ownerId, attemptId: randomUUID() as AttemptId })));
+    assert.deepEqual(pollingRetries.sort(), [false, true]);
+    const resumed = await pool.query(`SELECT id, state, upstream_id, retry_count, failure_code FROM "${schema}".work_attempts WHERE work_id = $1`, [pollingWorkId]);
+    assert.deepEqual(resumed.rows, [{ id: pollingAttemptId, state: "running", upstream_id: "known-upstream", retry_count: 0, failure_code: null }]);
+    await pool.query(`UPDATE "${schema}".work_attempts SET lease_owner = 'current-worker', lease_generation = 2, lease_expires_at = clock_timestamp() + interval '1 minute' WHERE id = $1`, [pollingAttemptId]);
+    const stalePoll = { ...retryClaim, workId: pollingWorkId, attemptId: pollingAttemptId, state: "running" as const, upstreamId: "known-upstream" as UpstreamId, upstreamExpiresAt: null, lease: { workerId: "stale-worker" as WorkerId, generation: BigInt(1), expiresAt: new Date(Date.now() + 60_000) } };
+    assert.equal(await repository.recordTransientFailure(stalePoll, "provider-status-unavailable", 8, 0), false);
+
+    const exhaustedWorkId = randomUUID() as WorkId;
+    const exhaustedAttemptId = randomUUID() as AttemptId;
+    await repository.enqueueWork({ workId: exhaustedWorkId, attemptId: exhaustedAttemptId, ownerId, service: "stt", displayName: "exhausted.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "a".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'running', upstream_id = 'retained-job', lease_owner = 'poll-worker', lease_generation = 1, lease_expires_at = clock_timestamp() + interval '1 minute' WHERE id = $1`, [exhaustedAttemptId]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'running' WHERE id = $1`, [exhaustedWorkId]);
+    const validPoll = { ...retryClaim, workId: exhaustedWorkId, attemptId: exhaustedAttemptId, state: "running" as const, upstreamId: "retained-job" as UpstreamId, upstreamExpiresAt: null, lease: { workerId: "poll-worker" as WorkerId, generation: BigInt(1), expiresAt: new Date(Date.now() + 60_000) } };
+    assert.equal(await repository.recordTransientFailure(validPoll, "provider-status-unavailable", 1, 0), true);
+    assert.equal((await repository.getOwnedWork({ workId: exhaustedWorkId, ownerId }))?.status, "failed");
+    assert.equal(await repository.retryWork({ workId: exhaustedWorkId, ownerId, attemptId: randomUUID() as AttemptId }), true);
+    const resumedClaim = await repository.claimNext("resumed-poll" as WorkerId, 30000);
+    assert.ok(resumedClaim);
+    assert.equal(resumedClaim.workId, exhaustedWorkId);
+    assert.equal(resumedClaim.state, "running");
+    if (resumedClaim.state !== "running") throw new Error("Expected polling claim");
+    assert.equal(resumedClaim.upstreamId, "retained-job");
+    await repository.requestDelete({ workId: exhaustedWorkId, ownerId });
+    assert.equal(await repository.recordTransientFailure(resumedClaim, "provider-status-unavailable", 8, 0), false);
+
+    const racingWorkId = randomUUID() as WorkId;
+    const racingAttemptId = randomUUID() as AttemptId;
+    await repository.enqueueWork({ workId: racingWorkId, attemptId: racingAttemptId, ownerId, service: "stt", displayName: "race.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "b".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'failed', upstream_id = 'race-job', failure_code = 'provider-status-unavailable' WHERE id = $1`, [racingAttemptId]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'failed' WHERE id = $1`, [racingWorkId]);
+    const [deleted] = await Promise.all([repository.requestDelete({ workId: racingWorkId, ownerId }), repository.retryWork({ workId: racingWorkId, ownerId, attemptId: randomUUID() as AttemptId })]);
+    assert.ok(deleted);
+    assert.equal(await repository.getOwnedWork({ workId: racingWorkId, ownerId }), null);
+    assert.equal(await repository.retryWork({ workId: racingWorkId, ownerId, attemptId: randomUUID() as AttemptId }), false);
+
+    for (const order of ["delete-first", "resume-first"] as const) {
+      const workId = randomUUID() as WorkId;
+      const attemptId = randomUUID() as AttemptId;
+      await repository.enqueueWork({ workId, attemptId, ownerId, service: "stt", displayName: `${order}.wav`, originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "c".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+      await pool.query(`UPDATE "${schema}".work_attempts SET state = 'failed', upstream_id = 'ordered-job', failure_code = 'provider-status-unavailable' WHERE id = $1`, [attemptId]);
+      await pool.query(`UPDATE "${schema}".works SET status = 'failed' WHERE id = $1`, [workId]);
+      if (order === "resume-first") {
+        assert.equal(await repository.retryWork({ workId, ownerId, attemptId: randomUUID() as AttemptId }), true);
+        assert.equal((await repository.getOwnedWork({ workId, ownerId }))?.latestAttempt?.upstreamId, "ordered-job");
+      }
+      assert.ok(await repository.requestDelete({ workId, ownerId }));
+      assert.equal(await repository.retryWork({ workId, ownerId, attemptId: randomUUID() as AttemptId }), false);
+      assert.equal(await repository.getOwnedWork({ workId, ownerId }), null);
+    }
+    await repository.requestDelete({ workId: pollingWorkId, ownerId });
+    assert.equal(await repository.retryWork({ workId: pollingWorkId, ownerId, attemptId: randomUUID() as AttemptId }), false);
+    assert.equal(await repository.recordTransientFailure(stalePoll, "provider-status-unavailable", 8, 0), false);
+
     const sttWorkId = randomUUID() as WorkId;
     await repository.enqueueWork({ workId: sttWorkId, attemptId: randomUUID() as AttemptId, ownerId, service: "stt", displayName: "speech.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "d".repeat(64), sourceSize: 8, contentType: "audio/wav" });
     const sttClaim = await repository.claimNext("stt-worker" as WorkerId, 30000);
