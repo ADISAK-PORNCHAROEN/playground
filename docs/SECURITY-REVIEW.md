@@ -1,5 +1,22 @@
 # Bounded security review
 
+## 2026-12-09 follow-up for issue #2 and auth section of #17
+
+Target: changes from baseline `f40743ca1ad5fea3dd7b0ba70c48569d83772d50` in `src/server/origin.ts`, `tests/auth/origin.test.ts`, `tests/e2e/jobs-access.spec.ts`, `tests/e2e/keycloak.spec.ts`, `tests/support/run-auth-e2e.mjs`, `playwright.config.ts`, `.env.example`, `.env.production.example`, `docs/TESTING.md`, `docs/SERVER-DEPLOYMENT.md`, `docs/TEST-RESULTS.md`, `docs/SECURITY-REVIEW.md`, `.audit/issue-2-authentication-plan.md`, and `.audit/issue-2-authentication.tsv`. The PR #20 review follow-up adds authenticated-owner source checks, non-owner checks across protected pages, APIs and files, and dated sections for current and historical results.
+
+Method: bounded manual review of mutation call sites and owner checks, focused unit and browser checks, plus production dependency audit. A prior reviewer manually inspected the original 14 changed files and found no confirmed security issue. The Codex Security scan did not complete because its launcher rejected this worktree. The approved Keycloak fixture was read directly from the STT worktree without copying or printing secrets; owner login/logout, authenticated-owner CSRF rejection, intruder denial and realm cleanup were exercised in an isolated realm.
+
+| Source | Application and evidence | Outcome |
+| --- | --- | --- |
+| [OWASP Top 10:2025 A01](https://top10.org/2025/0x00_2025-Introduction/) | Keycloak subject allowlist, owner-scoped API access and protected file routes. A rejected non-owner session was followed by redirects from four workbench pages and 401s from protected APIs and files. | Verified for tested routes and identities. |
+| [ASVS 5.0.0 V3.5.1](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x12-V3-Web-Frontend-Security.md) | Mutations compare Origin, or Referer when Origin is absent, to the configured public origin. Unit tests and an authenticated owner session reject missing, foreign Origin, foreign Referer, and contradictory Origin/Referer headers on all ten mutation routes. A valid owner session reached a control API result of 400 before any database call. | Verified for the covered server-side route checks. |
+| [WSTG v4.2 SESS-05](https://github.com/OWASP/wstg/blob/master/v42/4-Web_Application_Security_Testing/06-Session_Management_Testing/05-Testing_for_Cross_Site_Request_Forgery.md) | The owner-authenticated Playwright request context sent 40 missing-source, foreign-Origin, foreign-Referer, and contradictory Origin/Referer requests to all ten mutation routes; each returned 403. This checks the server boundary with a live session cookie, not browser cross-site cookie policy. | Verified for the covered server-side route checks. |
+| [WSTG v4.2 ATHZ-02](https://github.com/OWASP/wstg/blob/master/v42/4-Web_Application_Security_Testing/05-Authorization_Testing/02-Testing_for_Bypassing_Authorization_Schema.md) | The intruder could not obtain a session, and was redirected from four protected pages. Reads of seven protected API routes and three private-file routes returned 401. | Verified for tested routes and identities. |
+
+Mutation handlers reject untrusted source headers before parsing payloads, writing data, or calling upstream services. The demo routes check owner enforcement before the source origin. Protected reads check the owner before querying data or streaming files. No confirmed authorization bypass was found in this bounded diff review. The isolated owner/non-owner login flow passed; this review is not a full penetration test.
+
+## Earlier review (2026-11-30, Asia/Bangkok)
+
 Review date: 2026-11-30 (Asia/Bangkok)
 Target: current working tree plus uncommitted Chat attachment persistence/preview and existing OCR/STT changes
 Method: bounded manual changed-boundary review plus the listed checks. The Codex Security diff scan was attempted but its host could not resolve this Windows worktree; `git rev-parse` confirmed a non-bare worktree and HEAD locally. No full-repository audit or penetration test was performed.

@@ -1,5 +1,28 @@
 # Verification results
 
+## 2026-12-09 authentication follow-up
+
+- Tested the issue #2 / auth #17 patch from baseline `f40743ca1ad5fea3dd7b0ba70c48569d83772d50`.
+- `node --import tsx --test tests/auth/origin.test.ts`: 2 passed, including missing and `null` Origin, trusted Referer fallback and foreign-origin rejection. The new regression failed against the baseline before the guard change.
+- `npx playwright test tests/e2e/jobs-access.spec.ts --project=desktop`: 2 passed. Anonymous job, conversation history, OCR page, audio, transcript and attachment reads returned 401; missing and foreign Origin mutation attempts returned 403. The demo API assertions run separately when owner enforcement is enabled.
+- `$env:AUTH_ENFORCE_OWNER='true'; npx playwright test tests/e2e/jobs-access.spec.ts --project=desktop`: 3 passed. The same anonymous routes and demo APIs returned 401, and missing or foreign source headers returned 403. This run used the synthetic local Auth.js configuration with no Keycloak session.
+- `npm run test:unit`: 46 passed, 0 failed, 4 opt-in integration tests skipped.
+- `npx tsc --noEmit`: passed.
+- `npm run lint`: passed with the existing `@next/next/no-img-element` warning in `src/features/workbench/ocr-review.tsx`.
+- `npm run test:e2e` without the owner-approved identity variables in this checkout: 12 passed, 0 failed, 20 skipped. The Keycloak and service journeys were skipped in that broad run; the secure Keycloak flow was run separately below.
+- `node tests/support/run-auth-e2e.mjs --secure` with only the two Keycloak admin variables loaded from the owner-authorized STT worktree `.env.local`: 7 passed at the time of this run. It verified owner sign-in/session creation, sign-out/session clearing, a positive owner API control, and 40 owner-session CSRF attempts across ten mutation routes using missing source, foreign Origin, foreign Referer, and foreign Origin plus trusted Referer. The intruder's Keycloak login was denied; its following page, API and file requests were therefore anonymous and are not evidence of an authenticated non-owner session. The isolated Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
+- `npm run build` with `AUTH_ENFORCE_OWNER=true` and `NEXT_PUBLIC_WORKBENCH_DURABLE=1`: passed.
+- `npm audit --omit=dev`: 0 production dependency vulnerabilities.
+- This checkout has no root `.env.local`; the approved fixture was read directly from the STT worktree and was not copied or changed. The auth-only run injected only the Keycloak admin username and password into its process and created then removed one uniquely named isolated realm. It did not read the database or object-store variables or perform database, OCR, or MinIO operations.
+
+## 2026-12-09 review follow-up
+
+- The owner-only Keycloak `signIn` and JWT callbacks reject non-owner identities before Auth.js can issue a session, so a provider-authenticated non-owner session is not reachable by design. The earlier denied-login test remains separate and is not described as authenticated coverage.
+- Added a browser integration case that creates a cryptographically valid Auth.js-encrypted session token using the synthetic E2E secret, sets a non-owner subject, and reattaches the token before each boundary request. Auth.js returns a null session; four protected workbench pages redirect to sign-in; seven API reads and three private-file reads return 401. This proves that a validly encrypted non-owner token cannot pass the application's callbacks and authorization checks; it is not a Keycloak-issued non-owner session.
+- `node tests/support/run-auth-e2e.mjs --secure`: 8 passed, including the isolated owner login/logout, owner CSRF matrix, denied Keycloak intruder flow, and synthetic non-owner-token coverage. The unique Keycloak realm was removed; no database, OCR, or MinIO fixture was requested.
+
+## Earlier verification (2026-11-30, Asia/Bangkok)
+
 Run date: 2026-11-30 (Asia/Bangkok)
 
 ## Passed
