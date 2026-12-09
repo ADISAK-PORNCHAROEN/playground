@@ -98,6 +98,81 @@ test("durable task history searches beyond the loaded page and can load older re
   expect(requests.some((url) => url.searchParams.get("cursor") === "older-page")).toBe(true);
 });
 
+test("a stale history refresh preserves the latest filter page and its pagination", async ({ page, isMobile }) => {
+  test.skip(process.env.NEXT_PUBLIC_WORKBENCH_DURABLE !== "1", "run with the durable workbench client enabled");
+  const initialWork = work("60dba7d9-4d0b-4dbe-8e50-1d97f1b3a101", "Initial snapshot.pdf", "completed");
+  const staleFilterWork = work("60dba7d9-4d0b-4dbe-8e50-1d97f1b3a102", "Stale filter result.pdf", "completed");
+  const currentFilterWork = work("60dba7d9-4d0b-4dbe-8e50-1d97f1b3a103", "Current filter first page.pdf", "completed");
+  const nextFilterWork = work("60dba7d9-4d0b-4dbe-8e50-1d97f1b3a104", "Current filter second page.pdf", "completed");
+  const requests: URL[] = [];
+  let signalInitialRequest!: () => void;
+  let releaseInitialRequest!: () => void;
+  let signalInitialResponse!: () => void;
+  let signalStaleFilterRequest!: () => void;
+  let releaseStaleFilterRequest!: () => void;
+  let signalStaleFilterResponse!: () => void;
+  const initialRequestSeen = new Promise<void>((resolve) => { signalInitialRequest = resolve; });
+  const initialGate = new Promise<void>((resolve) => { releaseInitialRequest = resolve; });
+  const initialResponseSent = new Promise<void>((resolve) => { signalInitialResponse = resolve; });
+  const staleFilterRequestSeen = new Promise<void>((resolve) => { signalStaleFilterRequest = resolve; });
+  const staleFilterGate = new Promise<void>((resolve) => { releaseStaleFilterRequest = resolve; });
+  const staleFilterResponseSent = new Promise<void>((resolve) => { signalStaleFilterResponse = resolve; });
+
+  await page.route("**/api/conversations*", (route) => route.fulfill({ json: { items: [] } }));
+  await page.route("**/api/jobs*", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const url = new URL(route.request().url());
+    requests.push(url);
+    const service = url.searchParams.get("service");
+    const query = url.searchParams.get("q") ?? "";
+    const cursor = url.searchParams.get("cursor");
+    if (service !== "ocr") return route.fulfill({ json: { items: [], nextCursor: null } });
+    if (!query && !cursor) {
+      signalInitialRequest();
+      await initialGate;
+      await route.fulfill({ json: { items: [initialWork], nextCursor: "initial-page" } });
+      signalInitialResponse();
+      return;
+    }
+    if (query === "older" && !cursor) {
+      signalStaleFilterRequest();
+      await staleFilterGate;
+      await route.fulfill({ json: { items: [staleFilterWork], nextCursor: "stale-page" } });
+      signalStaleFilterResponse();
+      return;
+    }
+    if (query === "current" && cursor === "current-page-2") {
+      return route.fulfill({ json: { items: [nextFilterWork], nextCursor: null } });
+    }
+    if (query === "current") {
+      return route.fulfill({ json: { items: [currentFilterWork], nextCursor: "current-page-2" } });
+    }
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+
+  await page.goto("/workbench/ocr");
+  await openSidebar(page, isMobile);
+  await initialRequestSeen;
+  await page.getByLabel("Search history").fill("older");
+  await staleFilterRequestSeen;
+  await page.getByLabel("Search history").fill("current");
+  await expect(page.getByRole("button", { name: /Current filter first page\.pdf/i })).toBeVisible();
+
+  releaseStaleFilterRequest();
+  await staleFilterResponseSent;
+  await expect(page.getByRole("button", { name: /Stale filter result\.pdf/i })).toHaveCount(0);
+
+  releaseInitialRequest();
+  await initialResponseSent;
+  await expect(page.getByRole("button", { name: /Current filter first page\.pdf/i })).toBeVisible();
+  await page.getByRole("button", { name: "Load more history" }).click();
+  await expect(page.getByRole("button", { name: /Current filter second page\.pdf/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Current filter first page\.pdf/i })).toBeVisible();
+  expect(requests.some((url) =>
+    url.searchParams.get("q") === "current" && url.searchParams.get("cursor") === "current-page-2",
+  )).toBe(true);
+});
+
 test("OCR history keeps the previous pages visible while a retry is queued", async ({ page, isMobile }) => {
   test.skip(process.env.NEXT_PUBLIC_WORKBENCH_DURABLE !== "1", "run with the durable workbench client enabled");
   await mockHistory(page, [originalWork]);
