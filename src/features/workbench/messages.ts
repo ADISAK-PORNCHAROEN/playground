@@ -22,6 +22,11 @@ export type WorkbenchMessages = {
     noHistoryYet: string;
     recentChatsEmpty: string;
     recentTasksEmpty: string;
+    searchHistory: string;
+    filterHistoryByStatus: string;
+    allStatuses: string;
+    noMatchingHistory: string;
+    loadMoreHistory: string;
     personalWorkspace: string;
     backToOverview: string;
     sidebarLabel: string;
@@ -90,8 +95,16 @@ export type WorkbenchMessages = {
     refreshRecentTasks: string;
     retryTask: string;
     retryConfirm: string;
+    retryPartialOcr: string;
+    retryPartialOcrConfirm: string;
     deleteTask: string;
     deleteConfirm: string;
+    duplicateFoundTitle: string;
+    duplicateFoundDescription: string;
+    duplicateUploadInProgress: string;
+    openExistingWork: string;
+    createAnotherWork: string;
+    cancelDuplicateUpload: string;
   };
   errors: {
     historyUnavailable: string;
@@ -140,6 +153,11 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
     noHistoryYet: "No history yet.",
     recentChatsEmpty: "Your recent chats will appear here.",
     recentTasksEmpty: "Your recent tasks will appear here.",
+    searchHistory: "Search history",
+    filterHistoryByStatus: "Filter history by status",
+    allStatuses: "All statuses",
+    noMatchingHistory: "No history matches these filters.",
+    loadMoreHistory: "Load more history",
     personalWorkspace: "Personal workspace",
     backToOverview: "Back to overview",
     sidebarLabel: "Workspace sidebar",
@@ -228,8 +246,16 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
     refreshRecentTasks: "Check recent tasks",
     retryTask: "Retry failed task",
     retryConfirm: "Retry this failed task? A new processing attempt will be created.",
+    retryPartialOcr: "Retry OCR task",
+    retryPartialOcrConfirm: "Retry this OCR task? A new attempt will use the original file. Earlier pages stay available until the new results are ready.",
     deleteTask: "Delete task",
     deleteConfirm: "Delete this task and request cleanup of its stored files?",
+    duplicateFoundTitle: "This file is already in your history",
+    duplicateFoundDescription: "Open the existing work or choose to create a separate job for this file.",
+    duplicateUploadInProgress: "An identical file is already uploading. Wait for it to finish, then choose whether to open it or create another job.",
+    openExistingWork: "Open existing work",
+    createAnotherWork: "Create a new job",
+    cancelDuplicateUpload: "Cancel upload",
   },
   errors: {
     historyUnavailable: "History is unavailable. Check your database connection.",
@@ -285,6 +311,11 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
     noHistoryYet: "ยังไม่มีประวัติ",
     recentChatsEmpty: "แชตล่าสุดของคุณจะแสดงที่นี่",
     recentTasksEmpty: "งานล่าสุดของคุณจะแสดงที่นี่",
+    searchHistory: "ค้นหาประวัติ",
+    filterHistoryByStatus: "กรองประวัติตามสถานะ",
+    allStatuses: "ทุกสถานะ",
+    noMatchingHistory: "ไม่พบประวัติที่ตรงกับตัวกรองนี้",
+    loadMoreHistory: "โหลดประวัติเพิ่ม",
     personalWorkspace: "พื้นที่ทำงานส่วนตัว",
     backToOverview: "กลับไปหน้าภาพรวม",
     sidebarLabel: "แถบด้านข้างของพื้นที่ทำงาน",
@@ -373,8 +404,16 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
     refreshRecentTasks: "ตรวจสอบงานล่าสุด",
     retryTask: "ลองงานที่ไม่สำเร็จอีกครั้ง",
     retryConfirm: "ลองงานนี้อีกครั้งหรือไม่ ระบบจะสร้างความพยายามประมวลผลใหม่",
+    retryPartialOcr: "ลองงาน OCR อีกครั้ง",
+    retryPartialOcrConfirm: "ลองงาน OCR นี้อีกครั้งหรือไม่ ระบบจะใช้ไฟล์ต้นฉบับและเก็บหน้าที่ได้ไว้จนกว่าจะมีผลลัพธ์ใหม่",
     deleteTask: "ลบงาน",
     deleteConfirm: "ลบงานนี้และเริ่มล้างไฟล์ที่จัดเก็บหรือไม่",
+    duplicateFoundTitle: "ไฟล์นี้อยู่ในประวัติแล้ว",
+    duplicateFoundDescription: "เปิดงานเดิมหรือเลือกสร้างงานใหม่แยกต่างหากสำหรับไฟล์นี้",
+    duplicateUploadInProgress: "มีการอัปโหลดไฟล์เดียวกันอยู่ รอให้เสร็จแล้วเลือกเปิดงานเดิมหรือสร้างงานใหม่",
+    openExistingWork: "เปิดงานเดิม",
+    createAnotherWork: "สร้างงานใหม่",
+    cancelDuplicateUpload: "ยกเลิกการอัปโหลด",
   },
   errors: {
     historyUnavailable: "ไม่สามารถโหลดประวัติได้ โปรดตรวจสอบการเชื่อมต่อฐานข้อมูล",

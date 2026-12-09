@@ -7,9 +7,12 @@ type ConfirmDialogProps = {
   cancelLabel: string;
   onCancel: () => void;
   onConfirm: () => void;
-};
+} & (
+  | { alternativeLabel: string; onAlternative: () => void }
+  | { alternativeLabel?: never; onAlternative?: never }
+);
 
-export function ConfirmDialog({ title, description, confirmLabel, cancelLabel, onCancel, onConfirm }: ConfirmDialogProps) {
+export function ConfirmDialog({ title, description, confirmLabel, cancelLabel, onCancel, onConfirm, alternativeLabel, onAlternative }: ConfirmDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -26,6 +29,7 @@ export function ConfirmDialog({ title, description, confirmLabel, cancelLabel, o
       <p id={descriptionId}>{description}</p>
       <div className="confirm-dialog-actions">
         <button type="button" onClick={onCancel} autoFocus>{cancelLabel}</button>
+        {alternativeLabel && onAlternative && <button type="button" onClick={onAlternative}>{alternativeLabel}</button>}
         <button type="button" className="confirm-dialog-primary" onClick={onConfirm}>{confirmLabel}</button>
       </div>
     </dialog>

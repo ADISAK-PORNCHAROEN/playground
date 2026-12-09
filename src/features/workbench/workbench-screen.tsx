@@ -48,6 +48,10 @@ export function WorkbenchScreen({
   const durableMode = taskBackend === "jobs" || persistentChat;
   const state = useWorkbench(client, messages, initialService);
   const current = messages.tools[state.service];
+  const retryingPartialOcr = confirmation === "retry-task" &&
+    state.activeItem?.kind === "task" &&
+    state.activeItem.service === "ocr" &&
+    state.activeItem.status === "partially-completed";
 
   return (
     <main className="app-shell" lang={locale}>
@@ -55,6 +59,8 @@ export function WorkbenchScreen({
         service={state.service}
         locale={locale}
         history={state.visibleHistory}
+        serverFiltered={client.searchTaskHistory !== undefined}
+        historyHasMore={state.historyHasMore}
         activeItem={state.activeItem}
         busy={state.busy}
         showSignOut={durableMode}
@@ -66,6 +72,8 @@ export function WorkbenchScreen({
           router.push(`/workbench/${service}`);
         }}
         onOpenHistory={state.openHistory}
+        onHistoryFilterChange={state.updateTaskHistoryFilter}
+        onLoadMoreHistory={state.loadMoreTaskHistory}
         onClose={() => state.setSidebarOpen(false)}
       />
       <section className="app-main">
@@ -92,9 +100,9 @@ export function WorkbenchScreen({
         </div>
       </section>
       {confirmation && <ConfirmDialog
-        title={confirmation === "delete-chat" ? messages.chat.deleteConversation : confirmation === "delete-task" ? messages.task.deleteTask : messages.task.retryTask}
-        description={confirmation === "delete-chat" ? messages.chat.deleteConversationConfirm : confirmation === "delete-task" ? messages.task.deleteConfirm : messages.task.retryConfirm}
-        confirmLabel={confirmation === "delete-chat" ? messages.chat.deleteConversation : confirmation === "delete-task" ? messages.task.deleteTask : messages.task.retryTask}
+        title={confirmation === "delete-chat" ? messages.chat.deleteConversation : confirmation === "delete-task" ? messages.task.deleteTask : retryingPartialOcr ? messages.task.retryPartialOcr : messages.task.retryTask}
+        description={confirmation === "delete-chat" ? messages.chat.deleteConversationConfirm : confirmation === "delete-task" ? messages.task.deleteConfirm : retryingPartialOcr ? messages.task.retryPartialOcrConfirm : messages.task.retryConfirm}
+        confirmLabel={confirmation === "delete-chat" ? messages.chat.deleteConversation : confirmation === "delete-task" ? messages.task.deleteTask : retryingPartialOcr ? messages.task.retryPartialOcr : messages.task.retryTask}
         cancelLabel={locale === "th" ? "ยกเลิก" : "Cancel"}
         onCancel={() => setConfirmation(null)}
         onConfirm={() => {

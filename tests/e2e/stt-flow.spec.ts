@@ -6,6 +6,8 @@ import { openWorkbenchSidebar, selectWorkbenchService } from "../support/workben
 test.use({ httpCredentials: undefined, trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(300_000);
 
+const trustedOrigin = "http://localhost:3199";
+
 test("STT finishes in the worker, reopens its transcript and deletes the uploaded job", async ({ page }) => {
   test.skip(!process.env.TEST_OWNER_USERNAME || !process.env.TEST_OWNER_PASSWORD || !process.env.E2E_JOB_SCHEMA || !process.env.STT_DELETE_TOKEN, "isolated STT worker fixtures and upstream cleanup token required");
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
@@ -62,8 +64,8 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
   const mediaElement = page.locator(fixtureName.toLowerCase().endsWith(".mp4") ? "video" : "audio");
   await expect(mediaElement).toBeVisible();
   const changed = review.texts.map((text: string, index: number) => index === 0 ? `${text} corrected` : text);
-  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: changed } })).status()).toBe(200);
-  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: review.texts } })).status()).toBe(409);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { headers: { Origin: trustedOrigin }, data: { revision: review.revision, texts: changed } })).status()).toBe(200);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { headers: { Origin: trustedOrigin }, data: { revision: review.revision, texts: review.texts } })).status()).toBe(409);
   const reopened = await (await page.request.get(`/api/jobs/${id}/transcript`)).json();
   expect(reopened.texts).toEqual(changed);
   expect(reopened.segments).toEqual(review.segments);

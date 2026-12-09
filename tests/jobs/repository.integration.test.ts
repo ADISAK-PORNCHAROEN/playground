@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { loadEnvConfig } from "@next/env";
 import { Pool } from "pg";
 import { createPostgresJobRepository } from "../../src/server/jobs/repository";
+import { parseOwnedWorkCursor } from "../../src/server/jobs/history-cursor";
 import type { AttemptId, ObjectKey, OwnerId, UpstreamId, WorkId, WorkerId } from "../../src/server/jobs/domain";
 
 loadEnvConfig(process.cwd());
@@ -31,13 +32,124 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     created = true;
     const migration = await readFile("migrations/0100_durable_jobs.sql", "utf8");
     await pool.query(migration.replace("CREATE SCHEMA IF NOT EXISTS app;", "").replaceAll("app.", `"${schema}".`));
+    const historyMigration = await readFile("migrations/0101_owned_job_history.sql", "utf8");
+    await pool.query(historyMigration.replaceAll("app.", `"${schema}".`));
     const repository = createPostgresJobRepository(pool, { schema });
     const ownerId = "synthetic-owner" as OwnerId;
     const workId = randomUUID() as WorkId;
     const attemptId = randomUUID() as AttemptId;
     await repository.enqueueWork({ workId, attemptId, ownerId, service: "ocr", displayName: "fixture.pdf", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "a".repeat(64), sourceSize: 4, contentType: "application/pdf" });
-    assert.equal((await repository.listOwnedWorks({ ownerId, service: "ocr" })).length, 1);
+    assert.equal((await repository.listOwnedWorks({ ownerId, service: "ocr" })).items.length, 1);
     assert.equal(await repository.getOwnedWork({ workId, ownerId: "other-owner" as OwnerId }), null);
+    const otherOwnerUpload = await repository.beginUpload({
+      workId: randomUUID() as WorkId,
+      ownerId: "other-owner" as OwnerId,
+      service: "ocr",
+      displayName: "other-owner-copy.pdf",
+      originalObjectKey: `tests/${randomUUID()}` as ObjectKey,
+      sourceSha256: "a".repeat(64),
+      sourceSize: 4,
+      contentType: "application/pdf",
+    });
+    assert.equal(otherOwnerUpload.kind, "started");
+    const otherServiceUpload = await repository.beginUpload({
+      workId: randomUUID() as WorkId,
+      ownerId,
+      service: "stt",
+      displayName: "same-bytes.wav",
+      originalObjectKey: `tests/${randomUUID()}` as ObjectKey,
+      sourceSha256: "a".repeat(64),
+      sourceSize: 4,
+      contentType: "audio/wav",
+    });
+    assert.equal(otherServiceUpload.kind, "started");
+    const existingDuplicate = await repository.beginUpload({
+      workId: randomUUID() as WorkId,
+      ownerId,
+      service: "ocr",
+      displayName: "duplicate.pdf",
+      originalObjectKey: `tests/${randomUUID()}` as ObjectKey,
+      sourceSha256: "a".repeat(64),
+      sourceSize: 4,
+      contentType: "application/pdf",
+    });
+    assert.equal(existingDuplicate.kind, "duplicate");
+    if (existingDuplicate.kind !== "duplicate") throw new Error("Expected duplicate existing work");
+    assert.equal(existingDuplicate.work.workId, workId);
+
+    const sameFingerprint = "9".repeat(64);
+    const concurrentReservations = await Promise.all(Array.from({ length: 12 }, (_, index) => repository.beginUpload({
+      workId: randomUUID() as WorkId,
+      ownerId,
+      service: "ocr",
+      displayName: `concurrent-${index}.pdf`,
+      originalObjectKey: `tests/${randomUUID()}` as ObjectKey,
+      sourceSha256: sameFingerprint,
+      sourceSize: 4,
+      contentType: "application/pdf",
+    })));
+    assert.equal(concurrentReservations.filter((reservation) => reservation.kind === "started").length, 1);
+    assert.equal(concurrentReservations.filter((reservation) => reservation.kind === "upload-in-progress").length, 11);
+    const explicitConcurrentCopy = await repository.beginUpload({
+      workId: randomUUID() as WorkId,
+      ownerId,
+      service: "ocr",
+      displayName: "explicit-concurrent-copy.pdf",
+      originalObjectKey: `tests/${randomUUID()}` as ObjectKey,
+      sourceSha256: sameFingerprint,
+      sourceSize: 4,
+      contentType: "application/pdf",
+      allowDuplicate: true,
+    });
+    assert.equal(explicitConcurrentCopy.kind, "started");
+
+    const pagedHistoryRows = Array.from({ length: 126 }, (_, index) => [
+      `00000000-0000-4000-8000-${(index + 1).toString(16).padStart(12, "0")}`,
+      ownerId,
+      "ocr",
+      index === 0 ? "Deep archive needle.pdf" : index === 1 ? "Budget 100% completed.pdf" : `history-${index + 1}.pdf`,
+      `tests/${randomUUID()}`,
+      `${(index + 1).toString(16).padStart(64, "0")}`,
+      4,
+      "application/pdf",
+      index === 0 ? "failed" : "completed",
+    ]);
+    const pagedHistoryValues = pagedHistoryRows.flatMap((row) => row);
+    const pagedHistoryTuples = pagedHistoryRows.map((_, index) => {
+      const offset = index * 9;
+      return `($${offset + 1}::uuid, $${offset + 2}::text, $${offset + 3}::text, $${offset + 4}::text,
+        $${offset + 5}::text, $${offset + 6}::text, $${offset + 7}::int, $${offset + 8}::text,
+        $${offset + 9}::text, transaction_timestamp())`;
+    });
+    await pool.query(
+      `INSERT INTO "${schema}".works
+        (id, owner_id, service, display_name, original_object_key, source_sha256, source_size, content_type, status, created_at)
+       VALUES ${pagedHistoryTuples.join(",")}`,
+      pagedHistoryValues,
+    );
+    await pool.query(
+      `INSERT INTO "${schema}".works
+        (id, owner_id, service, display_name, original_object_key, source_sha256, source_size, content_type, status)
+       VALUES
+        ($1, 'other-owner', 'ocr', 'Deep archive needle other owner.pdf', $2, $3, 4, 'application/pdf', 'failed'),
+        ($4, $5, 'stt', 'Deep archive needle speech.wav', $6, $7, 4, 'audio/wav', 'failed')`,
+      [randomUUID(), `tests/${randomUUID()}`, "f".repeat(64), randomUUID(), ownerId, `tests/${randomUUID()}`, "e".repeat(64)],
+    );
+    const deepSearch = await repository.listOwnedWorks({ ownerId, service: "ocr", query: "needle", status: "failed" });
+    assert.deepEqual(deepSearch.items.map((item) => item.displayName), ["Deep archive needle.pdf"]);
+    const literalPercentSearch = await repository.listOwnedWorks({ ownerId, service: "ocr", query: "100%", status: "completed" });
+    assert.deepEqual(literalPercentSearch.items.map((item) => item.displayName), ["Budget 100% completed.pdf"]);
+    const allHistoryIds = new Set<string>();
+    let page = await repository.listOwnedWorks({ ownerId, service: "ocr", limit: 40 });
+    for (const item of page.items) allHistoryIds.add(item.workId);
+    while (page.nextCursor) {
+      const cursor = parseOwnedWorkCursor(page.nextCursor);
+      assert.ok(cursor);
+      page = await repository.listOwnedWorks({ ownerId, service: "ocr", limit: 40, cursor });
+      for (const item of page.items) allHistoryIds.add(item.workId);
+    }
+    assert.equal(allHistoryIds.size, 127);
+
     const claim = await repository.claimNext("worker-a" as WorkerId, 30000);
     assert.ok(claim);
     assert.equal(await repository.claimNext("worker-b" as WorkerId, 30000), null);
@@ -49,6 +161,41 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     assert.equal((await repository.requestDelete({ workId, ownerId }))?.status, "deleting");
     assert.equal(await repository.getOwnedWork({ workId, ownerId }), null);
     assert.equal(await repository.markSubmissionUnknown(claim), false);
+
+    const ocrRetryWorkId = randomUUID() as WorkId;
+    const firstAttemptId = randomUUID() as AttemptId;
+    const previousResult = { pages: [{ page_number: 1, status: "completed", original_text: "Kept from the first run" }] };
+    await repository.enqueueWork({ workId: ocrRetryWorkId, attemptId: firstAttemptId, ownerId, service: "ocr", displayName: "partial.pdf", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "f".repeat(64), sourceSize: 4, contentType: "application/pdf" });
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'partially-completed', upstream_id = 'prior-upstream', result = $2::jsonb WHERE id = $1`, [firstAttemptId, JSON.stringify(previousResult)]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'partially-completed' WHERE id = $1`, [ocrRetryWorkId]);
+    assert.equal((await repository.getOwnedWork({ workId: ocrRetryWorkId, ownerId }))?.retryable, true);
+    assert.deepEqual((await repository.getOwnedWork({ workId: ocrRetryWorkId, ownerId }))?.result, previousResult);
+    assert.equal(await repository.retryWork({ workId: ocrRetryWorkId, ownerId, attemptId: randomUUID() as AttemptId }), true);
+    const retryingWork = await repository.getOwnedWork({ workId: ocrRetryWorkId, ownerId });
+    assert.equal(retryingWork?.status, "queued");
+    assert.equal(retryingWork?.latestAttempt?.state, "queued");
+    assert.deepEqual(retryingWork?.result, previousResult);
+    assert.equal((await repository.requestDelete({ workId: ocrRetryWorkId, ownerId }))?.status, "deleting");
+
+    const retryableFailureWorkId = randomUUID() as WorkId;
+    const retryableFailureAttemptId = randomUUID() as AttemptId;
+    await repository.enqueueWork({ workId: retryableFailureWorkId, attemptId: retryableFailureAttemptId, ownerId, service: "ocr", displayName: "retryable.pdf", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "7".repeat(64), sourceSize: 4, contentType: "application/pdf" });
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'failed', failure_code = 'provider-failed' WHERE id = $1`, [retryableFailureAttemptId]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'failed' WHERE id = $1`, [retryableFailureWorkId]);
+    assert.equal((await repository.getOwnedWork({ workId: retryableFailureWorkId, ownerId }))?.retryable, true);
+    assert.equal(await repository.retryWork({ workId: retryableFailureWorkId, ownerId, attemptId: randomUUID() as AttemptId }), true);
+    const retryAttempt = await pool.query(`SELECT id, attempt_no FROM "${schema}".work_attempts WHERE work_id = $1 ORDER BY attempt_no DESC LIMIT 1`, [retryableFailureWorkId]);
+    assert.equal(retryAttempt.rows[0].attempt_no, 2);
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'failed', failure_code = 'provider-failed' WHERE id = $1`, [retryAttempt.rows[0].id]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'failed' WHERE id = $1`, [retryableFailureWorkId]);
+
+    const nonRetryableFailureWorkId = randomUUID() as WorkId;
+    const nonRetryableFailureAttemptId = randomUUID() as AttemptId;
+    await repository.enqueueWork({ workId: nonRetryableFailureWorkId, attemptId: nonRetryableFailureAttemptId, ownerId, service: "ocr", displayName: "non-retryable.pdf", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "8".repeat(64), sourceSize: 4, contentType: "application/pdf" });
+    await pool.query(`UPDATE "${schema}".work_attempts SET state = 'failed', failure_code = 'submission-outcome-unknown' WHERE id = $1`, [nonRetryableFailureAttemptId]);
+    await pool.query(`UPDATE "${schema}".works SET status = 'failed' WHERE id = $1`, [nonRetryableFailureWorkId]);
+    assert.equal((await repository.getOwnedWork({ workId: nonRetryableFailureWorkId, ownerId }))?.retryable, false);
+    assert.equal(await repository.retryWork({ workId: nonRetryableFailureWorkId, ownerId, attemptId: randomUUID() as AttemptId }), false);
 
     const sttWorkId = randomUUID() as WorkId;
     await repository.enqueueWork({ workId: sttWorkId, attemptId: randomUUID() as AttemptId, ownerId, service: "stt", displayName: "speech.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "d".repeat(64), sourceSize: 8, contentType: "audio/wav" });
@@ -71,7 +218,10 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     assert.equal(lateAttemptCleanup.rows[0].upstream_cleanup_status, "pending");
 
     const stagedWorkId = randomUUID() as WorkId;
-    const staged = await repository.beginUpload({ workId: stagedWorkId, ownerId, service: "stt", displayName: "sample.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "b".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    const stagedReservation = await repository.beginUpload({ workId: stagedWorkId, ownerId, service: "stt", displayName: "sample.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "b".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    assert.equal(stagedReservation.kind, "started");
+    if (stagedReservation.kind !== "started") throw new Error("Expected a new upload reservation");
+    const staged = stagedReservation.stage;
     assert.equal(await repository.getOwnedWork({ workId: stagedWorkId, ownerId }), null);
     assert.equal(await repository.completeUpload(staged, randomUUID() as AttemptId), false);
     let objectWritten = false;
@@ -81,7 +231,10 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     assert.equal((await repository.getOwnedWork({ workId: stagedWorkId, ownerId }))?.status, "queued");
 
     const abandonedWorkId = randomUUID() as WorkId;
-    const abandoned = await repository.beginUpload({ workId: abandonedWorkId, ownerId, service: "stt", displayName: "abandoned.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "c".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    const abandonedReservation = await repository.beginUpload({ workId: abandonedWorkId, ownerId, service: "stt", displayName: "abandoned.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "c".repeat(64), sourceSize: 4, contentType: "audio/wav" });
+    assert.equal(abandonedReservation.kind, "started");
+    if (abandonedReservation.kind !== "started") throw new Error("Expected a new upload reservation");
+    const abandoned = abandonedReservation.stage;
     await pool.query(`UPDATE "${schema}".works SET staging_lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`, [abandonedWorkId]);
     assert.equal(await repository.publishOriginalObject(abandoned, async () => { throw new Error("stale upload ran"); }), false);
     const cleanup = await repository.claimDeletion("cleaner" as WorkerId, 30000);

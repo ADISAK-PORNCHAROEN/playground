@@ -5,12 +5,14 @@ import { openWorkbenchSidebar, selectWorkbenchService } from "../support/workben
 test.use({ trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(180_000);
 
+const trustedOrigin = "http://localhost:3199";
+
 test("OCR finishes after leaving its page and reopens from history", async ({ page }) => {
   test.skip(!process.env.TEST_OWNER_USERNAME || !process.env.TEST_OWNER_PASSWORD || !process.env.E2E_JOB_SCHEMA, "isolated worker fixtures required");
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
     await page.goto("/workbench");
     await expect(page).toHaveURL(/\/api\/auth\/signin/);
-    const forbidden = await page.request.post("/api/demo", { multipart: { service: "chat", action: "submit", message: "synthetic" } });
+    const forbidden = await page.request.post("/api/demo", { headers: { Origin: trustedOrigin }, multipart: { service: "chat", action: "submit", message: "synthetic" } });
     expect(forbidden.status()).toBe(401);
   }
   await page.goto("/api/auth/signin");
@@ -52,7 +54,7 @@ test("OCR finishes after leaving its page and reopens from history", async ({ pa
   await textarea.fill("Synthetic corrected OCR text");
   await review.getByRole("button", { name: "Save page" }).first().click();
   await expect(review.getByText("Saved.")).toBeVisible();
-  const stale = await page.request.put(`/api/jobs/${id}/ocr`, { data: { attemptId: original.attemptId, pageNumber: first.pageNumber, revision: 0, text: "stale edit" } });
+  const stale = await page.request.put(`/api/jobs/${id}/ocr`, { headers: { Origin: trustedOrigin }, data: { attemptId: original.attemptId, pageNumber: first.pageNumber, revision: 0, text: "stale edit" } });
   expect(stale.status()).toBe(409);
   const updated = await (await page.request.get(`/api/jobs/${id}/ocr`)).json();
   expect(updated.pages[0].edit.text).toBe("Synthetic corrected OCR text");
