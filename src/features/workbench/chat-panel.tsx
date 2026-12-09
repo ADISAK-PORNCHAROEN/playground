@@ -53,6 +53,7 @@ export function ChatPanel({
 }: ChatPanelProps) {
   const currentConversation = activeItem?.kind === "chat" ? activeItem : null;
   const conversationMessages = currentConversation?.messages ?? [];
+  const hasConversationAttachment = persistentChat && conversationMessages.some((message) => message.attachment);
 
   return (
     <>
@@ -150,7 +151,12 @@ export function ChatPanel({
             </div>
           )}
           <div className="composer-actions">
-            <label className="attach-button" htmlFor="chat-file" title={messages.chat.attachFile}>
+            <label
+              className="attach-button"
+              htmlFor="chat-file"
+              title={hasConversationAttachment ? messages.chat.oneAttachmentLimit : messages.chat.attachFile}
+              aria-disabled={busy || hasConversationAttachment}
+            >
               <UiIcon name="plus" />
               <span>{messages.chat.attachLabel}</span>
             </label>
@@ -158,7 +164,7 @@ export function ChatPanel({
               key={fileInputKey}
               className="visually-hidden"
               id="chat-file"
-              disabled={busy}
+              disabled={busy || hasConversationAttachment}
               accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
               onFileChange={onFileChange}
             />
