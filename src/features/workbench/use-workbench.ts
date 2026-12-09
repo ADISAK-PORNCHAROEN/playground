@@ -100,8 +100,10 @@ export function useWorkbench(
         })));
         if (signal?.aborted) return;
         const currentPages = taskPages.filter(({ service, requestId }) => historyRequestIds.current[service] === requestId);
-        setHistory([
+        const refreshedServices = new Set(currentPages.map(({ service }) => service));
+        setHistory((current) => [
           ...items,
+          ...current.filter((item) => item.service !== "chat" && !refreshedServices.has(item.service)),
           ...currentPages.flatMap(({ page }) => page.items),
         ]);
         for (const { service, page } of currentPages) {
