@@ -9,7 +9,8 @@
     "worker": "tsx src/worker/main.ts",
     "lint": "eslint",
     "test:unit": "node --import tsx --test tests/auth/*.test.ts tests/jobs/*.test.ts tests/storage/*.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:stt-review": "node tests/stt-review-save.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",
@@ -27,6 +28,7 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
