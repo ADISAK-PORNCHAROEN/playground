@@ -50,6 +50,27 @@ test("isolated job records enforce ownership, leases, and deletion", { skip: pro
     assert.equal(await repository.getOwnedWork({ workId, ownerId }), null);
     assert.equal(await repository.markSubmissionUnknown(claim), false);
 
+    const expiredWorkId = randomUUID() as WorkId;
+    const expiredAttemptId = randomUUID() as AttemptId;
+    const originalObjectKey = `tests/${randomUUID()}` as ObjectKey;
+    const sourceSha256 = "f".repeat(64);
+    await repository.enqueueWork({ workId: expiredWorkId, attemptId: expiredAttemptId, ownerId, service: "ocr", displayName: "expired.pdf", originalObjectKey, sourceSha256, sourceSize: 9, contentType: "application/pdf" });
+    const expiredQueueClaim = await repository.claimNext("worker-expired-submit" as WorkerId, 30000);
+    assert.ok(expiredQueueClaim);
+    assert.equal(await repository.markSubmissionStarted(expiredQueueClaim), true);
+    assert.equal(await repository.attachUpstreamJob(expiredQueueClaim, "expired-job" as UpstreamId, new Date(Date.now() + 1000)), true);
+    const expiredRunningClaim = await repository.claimNext("worker-expired-poll" as WorkerId, 30000);
+    assert.ok(expiredRunningClaim);
+    assert.equal(await repository.markAttemptFailed(expiredRunningClaim, "upstream-expired"), true);
+    assert.equal((await repository.getOwnedWork({ workId: expiredWorkId, ownerId }))?.status, "failed");
+    const retainedSource = await pool.query(`SELECT original_object_key, source_sha256, source_size FROM "${schema}".works WHERE id = $1`, [expiredWorkId]);
+    assert.deepEqual(retainedSource.rows[0], { original_object_key: originalObjectKey, source_sha256: sourceSha256, source_size: "9" });
+    assert.equal(await repository.retryWork({ workId: expiredWorkId, ownerId, attemptId: randomUUID() as AttemptId }), true);
+    const retryClaim = await repository.claimNext("worker-expired-retry" as WorkerId, 30000);
+    assert.ok(retryClaim);
+    assert.equal(retryClaim.state, "queued");
+    assert.equal(retryClaim.originalObjectKey, originalObjectKey);
+
     const sttWorkId = randomUUID() as WorkId;
     await repository.enqueueWork({ workId: sttWorkId, attemptId: randomUUID() as AttemptId, ownerId, service: "stt", displayName: "speech.wav", originalObjectKey: `tests/${randomUUID()}` as ObjectKey, sourceSha256: "d".repeat(64), sourceSize: 8, contentType: "audio/wav" });
     const sttClaim = await repository.claimNext("stt-worker" as WorkerId, 30000);
