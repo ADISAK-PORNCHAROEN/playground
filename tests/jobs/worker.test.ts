@@ -81,6 +81,35 @@ const stt: SttIntegration = {
   async result() { return { segments: [] }; },
 };
 
+test("resumed STT polling reuses its upstream job and treats a 404 as expired", async () => {
+  for (const missing of [false, true]) {
+    const claim = claimed("running", "stt");
+    assert.equal(claim.state, "running");
+    let available = true;
+    let submitted = 0;
+    let polled: UpstreamId | undefined;
+    let failure: string | undefined;
+    let scheduled = false;
+    const repository = {
+      async claimDeletion() { return null; },
+      async claimNext() { if (!available) return null; available = false; return claim; },
+      async renewAttemptLease() { return true; },
+      async scheduleNextPoll() { scheduled = true; return true; },
+      async markAttemptFailed(_claim: ClaimedAttempt, code: string) { failure = code; return true; },
+    };
+    const integration: SttIntegration = {
+      ...stt,
+      async submit() { submitted++; return "unexpected" as UpstreamId; },
+      async status(id) { polled = id; if (missing) throw new UpstreamHttpError(404); return { status: "running" }; },
+    };
+    await createWorker(dependencies(repository, makeObjectStore().objects, makeOcr(), integration)).runOnce();
+    assert.equal(polled, claim.upstreamId);
+    assert.equal(submitted, 0);
+    assert.equal(failure, missing ? "upstream-expired" : undefined);
+    assert.equal(scheduled, !missing);
+  }
+});
+
 function dependencies(repository: Record<string, unknown>, objects: ObjectStore, ocr: OcrIntegration, sttIntegration: SttIntegration = stt) {
   return {
     repository: repository as unknown as Parameters<typeof createWorker>[0]["repository"],

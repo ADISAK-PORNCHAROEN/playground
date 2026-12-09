@@ -105,7 +105,7 @@ function ownedWork(row: SqlRow): OwnedWork {
   const attemptState = row.attempt_state;
   const hasActiveLease = row.attempt_lease_expires_at instanceof Date && row.attempt_lease_expires_at > new Date();
   const retryableFailure = row.status === "failed" && attemptState === "failed" &&
-    RETRYABLE_FAILURE_CODES.has(String(row.failure_code)) && !hasActiveLease;
+    (RETRYABLE_FAILURE_CODES.has(String(row.failure_code)) || (row.failure_code === "provider-status-unavailable" && typeof row.upstream_id === "string" && row.upstream_id.length > 0)) && !hasActiveLease;
   const retryablePartialOcr = workService === "ocr" && row.status === "partially-completed" &&
     attemptState === "partially-completed" && !hasActiveLease;
   const latestAttempt = attemptIdValue === null ? null : {
@@ -320,12 +320,18 @@ export function createPostgresJobRepository(pool: Pool, options: RepositoryOptio
         const canRetryPartialOcr = workService === "ocr" && work.rows[0].status === "partially-completed";
         if (work.rows[0].status !== "failed" && !canRetryPartialOcr) return false;
         const previous = await client.query<SqlRow>(
-          `SELECT attempt_no, state, failure_code, lease_expires_at FROM ${s}.work_attempts WHERE work_id = $1 ORDER BY attempt_no DESC LIMIT 1`,
+          `SELECT id, attempt_no, state, failure_code, upstream_id, lease_expires_at FROM ${s}.work_attempts WHERE work_id = $1 ORDER BY attempt_no DESC LIMIT 1`,
           [workId],
         );
         const last = previous.rows[0];
+        const canResumePolling = last?.state === "failed" && last.failure_code === "provider-status-unavailable" && typeof last.upstream_id === "string" && last.upstream_id.length > 0;
         const retryableFailure = last?.state === "failed" && RETRYABLE_FAILURE_CODES.has(String(last.failure_code));
-        if (!last || (!retryableFailure && !(canRetryPartialOcr && last.state === "partially-completed")) || (last.lease_expires_at instanceof Date && last.lease_expires_at > new Date())) return false;
+        if (!last || (!retryableFailure && !canResumePolling && !(canRetryPartialOcr && last.state === "partially-completed")) || (last.lease_expires_at instanceof Date && last.lease_expires_at > new Date())) return false;
+        if (canResumePolling) {
+          await client.query(`UPDATE ${s}.work_attempts SET state = 'running', retry_count = 0, failure_code = NULL, next_run_at = clock_timestamp(), lease_owner = NULL, lease_expires_at = NULL, updated_at = clock_timestamp() WHERE id = $1`, [last.id]);
+          await client.query(`UPDATE ${s}.works SET status = 'running', updated_at = clock_timestamp() WHERE id = $1 AND deleted_at IS NULL`, [workId]);
+          return true;
+        }
         const attemptNo = integer(last.attempt_no, "attempt_no") + 1;
         await client.query(
           `INSERT INTO ${s}.work_attempts (id, work_id, attempt_no, state) VALUES ($1, $2, $3, 'queued')`,
