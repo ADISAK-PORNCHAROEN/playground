@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 
 test.use({ httpCredentials: undefined, trace: "off", screenshot: "off", video: "off" });
 
+const trustedOrigin = "http://localhost:3199";
+
 test("signed-in owner can upload, inspect and delete an isolated OCR job", async ({ page }) => {
   test.skip(!process.env.TEST_OWNER_USERNAME || !process.env.TEST_OWNER_PASSWORD || !process.env.E2E_JOB_SCHEMA, "isolated job fixtures required");
   await page.goto("/api/auth/signin");
@@ -12,6 +14,7 @@ test("signed-in owner can upload, inspect and delete an isolated OCR job", async
   await page.locator("#kc-login").click();
   await page.waitForURL("http://localhost:3199/**");
   const response = await page.request.post("/api/jobs", {
+    headers: { Origin: trustedOrigin },
     multipart: { service: "ocr", file: { name: "synthetic.png", mimeType: "image/png", buffer: await readFile("tests/fixtures/ocr-sample.png") } },
   });
   expect(response.status()).toBe(202);
@@ -23,7 +26,7 @@ test("signed-in owner can upload, inspect and delete an isolated OCR job", async
   expect((await list.json()).items.map((work: { id: string }) => work.id)).toContain(id);
   const detail = await page.request.get(`/api/jobs/${id}`);
   expect(detail.status()).toBe(200);
-  const deletion = await page.request.delete(`/api/jobs/${id}`);
+  const deletion = await page.request.delete(`/api/jobs/${id}`, { headers: { Origin: trustedOrigin } });
   expect(deletion.status()).toBe(202);
   expect((await deletion.json()).status).toBe("deleting");
   expect((await page.request.get(`/api/jobs/${id}`)).status()).toBe(404);

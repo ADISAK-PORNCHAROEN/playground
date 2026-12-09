@@ -4,16 +4,18 @@ import { englishWorkbenchMessages, type WorkbenchMessages } from "./messages";
 import {
   historyItemToActive,
   type ActiveWorkbenchItem,
+  type DuplicateUpload,
   type WorkbenchChatAttachment,
   type WorkbenchClient,
   type WorkbenchHistoryItem,
   type WorkbenchOperationResult,
   type WorkbenchService,
+  type WorkbenchTaskHistoryFilter,
 } from "./model";
 
 function errorMessage(error: unknown, messages: WorkbenchMessages): string {
   if (error instanceof WorkbenchClientError) {
-    switch (error.failure) {
+    switch (error.failure.kind) {
       case "unexpected-response":
         return messages.errors.unexpectedResponse;
       case "service-failed":
@@ -22,6 +24,10 @@ function errorMessage(error: unknown, messages: WorkbenchMessages): string {
         return messages.errors.submissionUnknown;
       case "message-too-large":
         return messages.errors.messageTooLarge;
+      case "duplicate-upload":
+        return messages.task.duplicateFoundDescription;
+      case "upload-in-progress":
+        return messages.task.duplicateUploadInProgress;
       default: {
         const exhaustive: never = error.failure;
         return exhaustive;
@@ -55,6 +61,8 @@ export function useWorkbench(
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [historyError, setHistoryError] = useState("");
+  const [historyHasMore, setHistoryHasMore] = useState<Record<"ocr" | "stt", boolean>>({ ocr: false, stt: false });
+  const [duplicateUpload, setDuplicateUpload] = useState<DuplicateUpload | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [fileInputKey, setFileInputKey] = useState(0);
   const messagesRef = useRef(messages);
@@ -63,6 +71,12 @@ export function useWorkbench(
     message: string;
     idempotencyKey: string;
   } | null>(null);
+  const historyFilters = useRef<Record<"ocr" | "stt", WorkbenchTaskHistoryFilter>>({
+    ocr: { query: "", status: "all" },
+    stt: { query: "", status: "all" },
+  });
+  const historyCursors = useRef<Record<"ocr" | "stt", string | null>>({ ocr: null, stt: null });
+  const historyRequestIds = useRef<Record<"ocr" | "stt", number>>({ ocr: 0, stt: 0 });
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -72,10 +86,31 @@ export function useWorkbench(
     async (signal?: AbortSignal) => {
       try {
         const items = await client.loadHistory(signal);
-        if (!signal?.aborted) {
+        if (signal?.aborted) return;
+        if (!client.searchTaskHistory) {
           setHistory(items);
           setHistoryError("");
+          return;
         }
+
+        const taskPages = await Promise.all(((["ocr", "stt"] as const).map(async (service) => {
+          const requestId = ++historyRequestIds.current[service];
+          const page = await client.searchTaskHistory!(service, historyFilters.current[service], undefined, signal);
+          return { service, requestId, page };
+        })));
+        if (signal?.aborted) return;
+        const currentPages = taskPages.filter(({ service, requestId }) => historyRequestIds.current[service] === requestId);
+        const refreshedServices = new Set(currentPages.map(({ service }) => service));
+        setHistory((current) => [
+          ...items,
+          ...current.filter((item) => item.service !== "chat" && !refreshedServices.has(item.service)),
+          ...currentPages.flatMap(({ page }) => page.items),
+        ]);
+        for (const { service, page } of currentPages) {
+          historyCursors.current[service] = page.nextCursor;
+          setHistoryHasMore((current) => ({ ...current, [service]: Boolean(page.nextCursor) }));
+        }
+        setHistoryError("");
       } catch {
         if (!signal?.aborted) setHistoryError(messagesRef.current.errors.historyUnavailable);
       }
@@ -98,6 +133,7 @@ export function useWorkbench(
     setMessage("");
     setActiveItem(null);
     setError("");
+    setDuplicateUpload(null);
     setFileInputKey((key) => key + 1);
     setSidebarOpen(false);
     pendingChatMessage.current = null;
@@ -153,7 +189,46 @@ export function useWorkbench(
     jobId: work.jobId ?? previous?.jobId ?? null,
     status: work.status,
     result: work.result ?? previous?.result ?? "",
+    retryable: work.retryable,
   }), []);
+
+  const updateTaskHistoryFilter = useCallback((service: "ocr" | "stt", filter: WorkbenchTaskHistoryFilter) => {
+    historyFilters.current = { ...historyFilters.current, [service]: filter };
+    historyCursors.current[service] = null;
+    const requestId = ++historyRequestIds.current[service];
+    setHistory((current) => current.filter((item) => item.service !== service));
+    setHistoryHasMore((current) => ({ ...current, [service]: false }));
+    if (!client.searchTaskHistory) return;
+
+    void client.searchTaskHistory(service, filter).then((page) => {
+      if (historyRequestIds.current[service] !== requestId) return;
+      setHistory((current) => [...current.filter((item) => item.service !== service), ...page.items]);
+      historyCursors.current[service] = page.nextCursor;
+      setHistoryHasMore((current) => ({ ...current, [service]: Boolean(page.nextCursor) }));
+      setHistoryError("");
+    }).catch(() => {
+      if (historyRequestIds.current[service] === requestId) setHistoryError(messagesRef.current.errors.historyUnavailable);
+    });
+  }, [client]);
+
+  const loadMoreTaskHistory = useCallback(async (service: "ocr" | "stt") => {
+    const cursor = historyCursors.current[service];
+    if (!cursor || !client.searchTaskHistory) return;
+    const requestId = ++historyRequestIds.current[service];
+    try {
+      const page = await client.searchTaskHistory(service, historyFilters.current[service], cursor);
+      if (historyRequestIds.current[service] !== requestId) return;
+      setHistory((current) => {
+        const existingIds = new Set(current.map((item) => item.id));
+        return [...current, ...page.items.filter((item) => !existingIds.has(item.id))];
+      });
+      historyCursors.current[service] = page.nextCursor;
+      setHistoryHasMore((current) => ({ ...current, [service]: Boolean(page.nextCursor) }));
+      setHistoryError("");
+    } catch {
+      if (historyRequestIds.current[service] === requestId) setHistoryError(messagesRef.current.errors.historyUnavailable);
+    }
+  }, [client]);
 
   const polledTask = activeItem?.kind === "task" ? activeItem : null;
   const polledTaskId = polledTask?.jobId ?? null;
@@ -370,10 +445,17 @@ export function useWorkbench(
         });
         if (client.taskBackend === "jobs") await loadHistory();
       } catch (requestError) {
-        setError(errorMessage(requestError, messagesRef.current));
         if (
           requestError instanceof WorkbenchClientError &&
-          requestError.failure === "submission-unknown"
+          requestError.failure.kind === "duplicate-upload"
+        ) {
+          setDuplicateUpload({ service: taskService, file: uploadedFile, existing: requestError.failure.work });
+        } else {
+          setError(errorMessage(requestError, messagesRef.current));
+        }
+        if (
+          requestError instanceof WorkbenchClientError &&
+          requestError.failure.kind === "submission-unknown"
         ) {
           const unknownTask: ActiveWorkbenchItem = {
             kind: "task",
@@ -383,6 +465,7 @@ export function useWorkbench(
             jobId: null,
             status: "submission-unknown",
             result: "",
+            retryable: false,
           };
           setActiveItem(unknownTask);
           await loadHistory();
@@ -398,7 +481,10 @@ export function useWorkbench(
     async (kind: "refresh-status" | "load-result" | "retry-task" | "delete-task") => {
       if (activeItem?.kind !== "task" || !activeItem.jobId) return;
 
-      if (kind === "retry-task" && activeItem.status !== "failed") return;
+      if (
+        kind === "retry-task" &&
+        !activeItem.retryable
+      ) return;
 
       setError("");
       setBusy(true);
@@ -438,6 +524,48 @@ export function useWorkbench(
     [activeItem, activeTask, client, loadHistory, messages, saveHistory],
   );
 
+  const resolveDuplicateUpload = useCallback(async (choice: "open-existing" | "create-new" | "cancel") => {
+    const pending = duplicateUpload;
+    if (!pending) return;
+    setDuplicateUpload(null);
+    setError("");
+
+    if (choice === "cancel") return;
+    if (choice === "open-existing") {
+      setActiveItem(activeTask(pending.existing));
+      setFile(null);
+      setFileInputKey((key) => key + 1);
+      setSidebarOpen(false);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const response = await client.run({
+        kind: "submit-task",
+        service: pending.service,
+        file: pending.file,
+        allowDuplicate: true,
+      });
+      if (response.kind !== "task-work") throw new Error(messagesRef.current.errors.unexpectedResponse);
+      setActiveItem(activeTask(response.work));
+      await saveHistory({
+        id: response.work.id,
+        service: response.work.service,
+        title: response.work.title,
+        upstreamId: response.work.jobId,
+        status: response.work.status,
+        result: response.work.result || null,
+        prompt: null,
+      });
+      if (client.taskBackend === "jobs") await loadHistory();
+    } catch (requestError) {
+      setError(errorMessage(requestError, messagesRef.current));
+    } finally {
+      setBusy(false);
+    }
+  }, [activeTask, client, duplicateUpload, loadHistory, saveHistory]);
+
   const refreshRecentTasks = useCallback(() => {
     void loadHistory();
   }, [loadHistory]);
@@ -475,15 +603,20 @@ export function useWorkbench(
     activeItem,
     history,
     visibleHistory: history.filter((item) => item.service === service),
+    historyHasMore: service !== "chat" && historyHasMore[service],
     busy,
     error,
     historyError,
+    duplicateUpload,
     sidebarOpen,
     setSidebarOpen,
     fileInputKey,
     submit,
     runTaskAction,
+    resolveDuplicateUpload,
     refreshRecentTasks,
+    updateTaskHistoryFilter,
+    loadMoreTaskHistory,
     deleteConversation,
     openHistory,
     reset,

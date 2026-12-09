@@ -10,7 +10,7 @@ const pageSchema = z.object({ page_number: z.number().int().positive(), status: 
 const resultSchema = z.object({ pages: z.array(pageSchema), edits: z.record(z.string(), z.object({ text: z.string(), revision: z.number().int().positive() })).optional() }).passthrough();
 
 export async function readOcrReview(workId: string, owner: string) {
-  const result = await pool.query(`SELECT a.id, a.result FROM ${schema}.works w JOIN LATERAL (SELECT id, result FROM ${schema}.work_attempts WHERE work_id=w.id ORDER BY attempt_no DESC LIMIT 1) a ON true WHERE w.id=$1 AND w.owner_id=$2 AND w.service='ocr' AND w.deleted_at IS NULL`, [workId, owner]);
+  const result = await pool.query(`SELECT a.id, a.result FROM ${schema}.works w JOIN LATERAL (SELECT id, result FROM ${schema}.work_attempts WHERE work_id=w.id AND result IS NOT NULL ORDER BY attempt_no DESC LIMIT 1) a ON true WHERE w.id=$1 AND w.owner_id=$2 AND w.service='ocr' AND w.deleted_at IS NULL`, [workId, owner]);
   if (!result.rowCount || !result.rows[0].result) return null;
   const parsed = resultSchema.safeParse(result.rows[0].result);
   if (!parsed.success) return null;
@@ -23,7 +23,7 @@ export async function saveOcrEdit(workId: string, owner: string, attemptId: stri
     await client.query("BEGIN");
     const work = await client.query(`SELECT id FROM ${schema}.works WHERE id=$1 AND owner_id=$2 AND service='ocr' AND deleted_at IS NULL FOR UPDATE`, [workId, owner]);
     if (!work.rowCount) { await client.query("ROLLBACK"); return "not-found"; }
-    const latest = await client.query(`SELECT id,result FROM ${schema}.work_attempts WHERE work_id=$1 ORDER BY attempt_no DESC LIMIT 1 FOR UPDATE`, [workId]);
+    const latest = await client.query(`SELECT id,result FROM ${schema}.work_attempts WHERE work_id=$1 AND result IS NOT NULL ORDER BY attempt_no DESC LIMIT 1 FOR UPDATE`, [workId]);
     if (!latest.rowCount || latest.rows[0].id !== attemptId) { await client.query("ROLLBACK"); return "conflict"; }
     const parsed = resultSchema.safeParse(latest.rows[0].result);
     if (!parsed.success || !parsed.data.pages.some(page => page.page_number === pageNumber && page.status === "completed")) { await client.query("ROLLBACK"); return "not-found"; }

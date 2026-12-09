@@ -11,6 +11,7 @@ export function TaskWorkspace({ service }: { service: TaskService }) {
     service={service}
     taskBackend={taskBackend}
     activeItem={state.activeItem}
+    duplicateCandidate={state.duplicateUpload?.existing ?? null}
     file={state.file}
     fileInputKey={state.fileInputKey}
     busy={state.busy}
@@ -23,5 +24,6 @@ export function TaskWorkspace({ service }: { service: TaskService }) {
       else void state.runTaskAction(kind);
     }}
     onRefreshRecentTasks={state.refreshRecentTasks}
+    onResolveDuplicate={state.resolveDuplicateUpload}
   />;
 }
