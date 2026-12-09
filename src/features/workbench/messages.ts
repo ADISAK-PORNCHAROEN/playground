@@ -42,6 +42,7 @@ export type WorkbenchMessages = {
     persistentMemoryNotice: string;
     persistentWelcomeDescription: string;
     attachmentHint: string;
+    oneAttachmentLimit: string;
     demoAttachmentHint: string;
     deleteConversation: string;
     deleteConversationConfirm: string;
@@ -157,9 +158,10 @@ export const englishWorkbenchMessages: WorkbenchMessages = {
     assistantLabel: "Playground",
     copyResponse: "Copy response",
     pending: "Thinking…",
-    persistentMemoryNotice: "Recent messages in this conversation provide context; the latest 40 messages are included with each request.",
+    persistentMemoryNotice: "Playground sends up to 40 previous messages plus your new message in one prompt. Chat may not use earlier turns in its reply.",
     persistentWelcomeDescription: "Ask a question to start this conversation.",
-    attachmentHint: "PDF, PNG, or JPG attachments stay with this conversation until you delete it.",
+    attachmentHint: "One file per conversation. Playground keeps a private copy until you delete the conversation. The configured Chat API receives your prompt and attached file, forwards the file to OCR, and stores files and extracted text without owner scoping or a verified cleanup policy. The provider's billing and retention tier is unverified. Files are sent only with the turn you attach them. Use synthetic or non-sensitive content only.",
+    oneAttachmentLimit: "This conversation already has a file. Start a new conversation to attach another.",
     demoAttachmentHint: "In local demo, attachments are not saved in chat history.",
     deleteConversation: "Delete conversation",
     deleteConversationConfirm: "Delete this conversation and all of its messages? This cannot be undone.",
@@ -302,9 +304,10 @@ const thaiWorkbenchMessages: WorkbenchMessages = {
     assistantLabel: "Playground",
     copyResponse: "คัดลอกคำตอบ",
     pending: "กำลังคิด…",
-    persistentMemoryNotice: "ข้อความล่าสุดในแชตนี้ใช้เป็นบริบท โดยแต่ละครั้งจะส่งข้อความย้อนหลังไม่เกิน 40 ข้อความ",
+    persistentMemoryNotice: "Playground ส่งข้อความก่อนหน้าไม่เกิน 40 ข้อความพร้อมข้อความใหม่ของคุณเป็นพรอมป์เดียวต่อคำขอ Chat อาจไม่ใช้ข้อความก่อนหน้าในการตอบ",
     persistentWelcomeDescription: "พิมพ์คำถามเพื่อเริ่มบทสนทนานี้",
-    attachmentHint: "ไฟล์ PDF, PNG หรือ JPG จะอยู่ในประวัติแชตจนกว่าคุณจะลบบทสนทนา",
+    attachmentHint: "แนบได้หนึ่งไฟล์ต่อบทสนทนา Playground เก็บสำเนาไว้แบบส่วนตัวจนกว่าคุณจะลบบทสนทนา Chat API ที่ตั้งค่าไว้ได้รับพรอมป์และไฟล์แนบ ส่งไฟล์ต่อไปยัง OCR และเก็บไฟล์กับข้อความที่ดึงได้โดยไม่มีการแยกตามเจ้าของหรือกำหนดนโยบายลบที่ตรวจสอบแล้ว ยังไม่ยืนยันระดับบริการและนโยบายเก็บข้อมูลของผู้ให้บริการ ไฟล์จะถูกส่งเฉพาะคำขอที่แนบไฟล์ โปรดใช้ข้อมูลสังเคราะห์หรือข้อมูลที่ไม่ละเอียดอ่อนเท่านั้น",
+    oneAttachmentLimit: "บทสนทนานี้มีไฟล์แนบแล้ว หากต้องการแนบไฟล์อื่น ให้เริ่มบทสนทนาใหม่",
     demoAttachmentHint: "ในโหมดสาธิต ไฟล์แนบจะไม่ถูกบันทึกไว้ในประวัติแชต",
     deleteConversation: "ลบบทสนทนา",
     deleteConversationConfirm: "ลบบทสนทนานี้และข้อความทั้งหมดหรือไม่ การดำเนินการนี้ย้อนกลับไม่ได้",

@@ -1,5 +1,15 @@
 # Verification results
 
+## 2026-12-09 issue #5: persistent Chat attachment limits and provider contract
+
+- `npm run test:unit`: 46 passed, 0 failed, 4 optional integration tests skipped.
+- `npx tsc --noEmit`: passed.
+- `npm run lint`: passed with the existing `@next/next/no-img-element` warning in `src/features/workbench/ocr-review.tsx`.
+- `npm run build` with `AUTH_ENFORCE_OWNER=true` and `NEXT_PUBLIC_WORKBENCH_DURABLE=1`: passed on Next.js 16.4.6.
+- `npm audit --omit=dev`: 0 production dependency vulnerabilities. `npm ci` reported 2 total dependency advisories (1 critical and 1 low); dependency files were not changed.
+- `node tests/support/run-auth-e2e.mjs --chat-mock --secure` with the user-authorized local fixture environment loaded directly via `node --env-file`: 10 passed. The owner flow uploaded the generated PNG fixture, reopened it through the owner-only route, rejected a second attachment with HTTP 409 without adding messages, followed up on synthetic `CLOUD-7426` through the local mock, verified the visible provider/context limitations, and deleted the conversation. The same run checked owner sign-in, cross-user/non-owner access denial and origin protections. It removed its isolated database schema, MinIO bucket, and Keycloak realm.
+- No live Chat/OCR provider request was made. The local provider endpoint had no listener, its owner scope and cleanup contract were not adequate for sensitive data, and the active provider billing tier could not be verified. Test content and the fixture were synthetic.
+
 ## 2026-12-09 authentication follow-up
 
 - Tested the issue #2 / auth #17 patch from baseline `f40743ca1ad5fea3dd7b0ba70c48569d83772d50`.
