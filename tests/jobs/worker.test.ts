@@ -12,17 +12,17 @@ import { createWorker } from "../../src/worker/runner";
 const source = new Uint8Array([1, 2, 3, 4]);
 const sourceHash = createHash("sha256").update(source).digest("hex");
 
-function claimed(state: "queued" | "running" | "capturing"): ClaimedAttempt {
+function claimed(state: "queued" | "running" | "capturing", service: "ocr" | "stt" = "ocr"): ClaimedAttempt {
   const base = {
     workId: randomUUID() as WorkId,
     attemptId: randomUUID() as AttemptId,
     attemptNo: 1,
-    service: "ocr" as const,
+    service,
     retryCount: 0,
-    displayName: "synthetic.pdf",
+    displayName: service === "ocr" ? "synthetic.pdf" : "synthetic.wav",
     originalObjectKey: `private/${randomUUID()}` as ObjectKey,
     sourceSha256: sourceHash,
-    contentType: "application/pdf",
+    contentType: service === "ocr" ? "application/pdf" : "audio/wav",
     sourceSize: source.byteLength,
     lease: { workerId: "worker-test" as WorkerId, generation: BigInt(1), expiresAt: new Date(Date.now() + 120_000) },
   };
@@ -30,13 +30,13 @@ function claimed(state: "queued" | "running" | "capturing"): ClaimedAttempt {
   return { ...base, state, upstreamId: "upstream-1" as UpstreamId, upstreamExpiresAt: new Date(Date.now() + 3_600_000) };
 }
 
-function makeObjectStore(options: { imageKey?: ObjectKey; deleteConfirmed?: boolean } = {}) {
+function makeObjectStore(options: { imageKey?: ObjectKey; deleteConfirmed?: boolean; contentType?: string } = {}) {
   const stored = new Map<string, { bytes: Uint8Array; contentType: string }>();
   const puts: string[] = [];
   const objects: ObjectStore = {
     async get(key) {
       if (key !== options.imageKey) {
-        return { body: (async function* () { yield source; })(), contentType: "application/pdf", size: source.byteLength };
+        return { body: (async function* () { yield source; })(), contentType: options.contentType ?? "application/pdf", size: source.byteLength };
       }
       const value = stored.get(key);
       return value ? { body: (async function* () { yield value.bytes; })(), contentType: value.contentType, size: value.bytes.byteLength } : null;
@@ -100,6 +100,37 @@ test("an ambiguous submission is not submitted a second time", async () => {
   };
   const ocr = makeOcr({ async submit() { submissions += 1; throw new Error("connection timed out after request write"); } });
   const worker = createWorker(dependencies(repository, makeObjectStore().objects, ocr));
+
+  assert.equal(await worker.runOnce(), "processed");
+  assert.equal(await worker.runOnce(), "idle");
+  assert.equal(state, "submission-unknown");
+  assert.equal(submissions, 1);
+});
+
+test("STT submits the retained audio with turbo and does not retry an ambiguous submission", async () => {
+  const claim = claimed("queued", "stt");
+  let state = "queued";
+  let submissions = 0;
+  const repository = {
+    async claimDeletion() { return null; },
+    async claimNext() { return state === "queued" ? claim : null; },
+    async renewAttemptLease() { return true; },
+    async markSubmissionStarted() { state = "submitting"; return true; },
+    async markSubmissionUnknown() { state = "submission-unknown"; return true; },
+  };
+  const sttIntegration = createSttIntegration({ STT_API_URL: "https://stt.example" }, async (input, init) => {
+    submissions += 1;
+    assert.equal(new URL(String(input)).pathname, "/jobs");
+    assert.equal(init?.method, "POST");
+    const form = init?.body as FormData;
+    assert.equal(form.get("model"), "turbo");
+    const file = form.get("file");
+    assert.ok(file instanceof File);
+    assert.equal(file.name, "synthetic.wav");
+    assert.deepEqual(new Uint8Array(await file.arrayBuffer()), source);
+    return new Response("upstream may have accepted this request", { status: 429 });
+  });
+  const worker = createWorker(dependencies(repository, makeObjectStore({ contentType: "audio/wav" }).objects, makeOcr(), sttIntegration));
 
   assert.equal(await worker.runOnce(), "processed");
   assert.equal(await worker.runOnce(), "idle");

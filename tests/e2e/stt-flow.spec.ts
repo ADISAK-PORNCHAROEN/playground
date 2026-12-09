@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { Pool } from "pg";
 import { watchSameOriginRequests } from "../support/browser-network";
@@ -6,7 +7,7 @@ import { openWorkbenchSidebar, selectWorkbenchService } from "../support/workben
 test.use({ httpCredentials: undefined, trace: "off", screenshot: "off", video: "off" });
 test.setTimeout(300_000);
 
-test("STT finishes in the worker, reopens its transcript and deletes the uploaded job", async ({ page }) => {
+test("STT finishes in the worker, retains private audio and transcript, then deletes the uploaded job", async ({ page, playwright }) => {
   test.skip(!process.env.TEST_OWNER_USERNAME || !process.env.TEST_OWNER_PASSWORD || !process.env.E2E_JOB_SCHEMA || !process.env.STT_DELETE_TOKEN, "isolated STT worker fixtures and upstream cleanup token required");
   if (process.env.AUTH_ENFORCE_OWNER === "true") {
     await page.goto("/workbench");
@@ -58,12 +59,23 @@ test("STT finishes in the worker, reopens its transcript and deletes the uploade
   expect(reviewResponse.status()).toBe(200);
   const review = await reviewResponse.json();
   expect(review.segments.length).toBeGreaterThan(0);
-  expect((await page.request.get(`/api/jobs/${id}/audio`)).status()).toBe(200);
+  const audioResponse = await page.request.get(`/api/jobs/${id}/audio`);
+  expect(audioResponse.status()).toBe(200);
+  expect(await audioResponse.body()).toEqual(await readFile(fixturePath));
+  if (process.env.AUTH_ENFORCE_OWNER === "true") {
+    const anonymous = await playwright.request.newContext({ baseURL: "http://localhost:3199" });
+    try {
+      expect((await anonymous.get(`/api/jobs/${id}/audio`)).status()).toBe(401);
+      expect((await anonymous.get(`/api/jobs/${id}/transcript`)).status()).toBe(401);
+    } finally {
+      await anonymous.dispose();
+    }
+  }
   const mediaElement = page.locator(fixtureName.toLowerCase().endsWith(".mp4") ? "video" : "audio");
   await expect(mediaElement).toBeVisible();
   const changed = review.texts.map((text: string, index: number) => index === 0 ? `${text} corrected` : text);
-  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: changed } })).status()).toBe(200);
-  expect((await page.request.put(`/api/jobs/${id}/transcript`, { data: { revision: review.revision, texts: review.texts } })).status()).toBe(409);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { headers: { Origin: "http://localhost:3199" }, data: { revision: review.revision, texts: changed } })).status()).toBe(200);
+  expect((await page.request.put(`/api/jobs/${id}/transcript`, { headers: { Origin: "http://localhost:3199" }, data: { revision: review.revision, texts: review.texts } })).status()).toBe(409);
   const reopened = await (await page.request.get(`/api/jobs/${id}/transcript`)).json();
   expect(reopened.texts).toEqual(changed);
   expect(reopened.segments).toEqual(review.segments);
