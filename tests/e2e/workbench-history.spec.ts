@@ -229,6 +229,7 @@ test("failed task history exposes retry only when the server marks that failure 
   await openSidebar(page, isMobile);
   await page.getByRole("button", { name: /Unsupported failure\.pdf/i }).click();
   await expect(page.getByRole("button", { name: "Retry failed task" })).toHaveCount(0);
+  await openSidebar(page, isMobile);
   await page.getByRole("button", { name: /Retryable failure\.pdf/i }).click();
   await expect(page.getByRole("button", { name: "Retry failed task" })).toBeVisible();
 });
