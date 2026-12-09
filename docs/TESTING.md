@@ -17,3 +17,6 @@ Set `TEST_OCR_ALLOW_LIVE=1` to run the live OCR integration check with the gener
 The OCR review E2E verifies page image access, edit persistence, stale revision rejection, TXT download and cleanup. The STT review E2E verifies authenticated audio access, transcript edit persistence, conflict rejection, TXT export and SRT export when timestamps are available. Apply `migrations/0300_stt_edits.sql` to the application `app` schema before using persistent STT transcript edits; the test fixture applies the migration only inside its isolated schema.
 
 Record the tested revision, commands, results, skipped checks and remaining limitations. A successful build does not establish that the browser journeys, service failures or restart recovery work.
+# STT review regression
+
+Run `npm run test:stt-review` after installing the Playwright Chromium browser (`npx playwright install chromium`). This runs the real STT review component against delayed and failed synthetic save and reload responses; it does not require live provider credentials.
